@@ -1,0 +1,5 @@
+.build
+# Punteros LFS de egui sin su contenido (capturas de prueba y miniaturas)
+egui-*/**/tests/snapshots/
+egui-*/examples/**/*.png
+/Tiza.exe

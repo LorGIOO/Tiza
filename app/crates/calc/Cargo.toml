@@ -1,0 +1,15 @@
+[package]
+name = "strix-calc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Strix live calculations: quantities with SI units, a linear math parser and worksheet evaluation"
+
+[lints]
+workspace = true
+
+[dependencies]
+gridcraft-core = {path="../../../gridcraft-main/crates/core"}
+gridcraft-formula = {path="../../../gridcraft-main/crates/formula"}
+gridcraft-functions = {path="../../../gridcraft-main/crates/functions"}
+formula-motor = { path = "../../../calculo" }

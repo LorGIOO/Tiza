@@ -1,0 +1,17 @@
+TIZA · Versión local para Windows x64
+
+Programa derivado de Strix (nabre, revisión 00e011c), a su vez derivado de WordCraft (storytold). Se conservan NOTICE, LICENSE-MIT, LICENSE-APACHE, ATTRIBUTION.md y los créditos de los catálogos de traducción en el directorio app. Las licencias de los recursos se incluyen junto con las fuentes. Los textos de terceros se mantienen en el idioma de origen.
+https://github.com/nabre/strix
+https://github.com/storytold/wordcraft
+
+La carpeta calculo contiene módulos de mathr 0.1.12, de Ying Kit WONG (revisión 1d3ca2f, Apache-2.0). Se adaptaron la selección de módulos, la interfaz de la biblioteca, la constante de Euler, la aritmética elemental y la integración en el editor. Texto de la licencia en app/LICENSE-APACHE.
+https://github.com/yingkitw/mathr
+
+Cambios locales
+Sólo se conservan las hojas y parte del cálculo y de los gráficos. Son nuevos el motor simbólico, el editor y la composición de fórmulas, la pizarra, las cajas de cálculo, la tiza, los instrumentos de dibujo, la mayor parte de los gráficos, la importación de PDF y la exportación. Los nombres de los proyectos originales pueden aparecer en nombres internos y avisos de licencia.
+
+Las páginas de PDF se dibujan con hayro y los PDF se escriben con pdf-writer (ambos MIT o Apache-2.0).
+https://github.com/LaurenzV/hayro
+https://github.com/typst/pdf-writer
+
+Tiza es un proyecto independiente. Microsoft y Word son marcas de Microsoft Corporation, que no tiene relación con él.

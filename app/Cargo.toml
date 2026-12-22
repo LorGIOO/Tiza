@@ -1,0 +1,106 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+
+[workspace.dependencies]
+strix-calc = { path = "crates/calc" }
+strix-plot = { path = "crates/plot" }
+nucleo = { path = "../nucleo" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+log = "0.4"
+base64 = "0.23"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+egui = "0.37"
+eframe = { version = "0.37", default-features = false }
+egui_kittest = "0.37"
+rfd = "0.18"
+arboard = "3.7"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+type_complexity = "allow"
+
+[profile.dev]
+opt-level = 0
+debug = false
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = 0
+
+[patch.crates-io]
+ecolor = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/ecolor" }
+emath = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/emath" }
+epaint = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/epaint" }
+epaint_default_fonts = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/epaint_default_fonts" }
+egui = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui" }
+egui-winit = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui-winit" }
+egui-wgpu = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui-wgpu" }
+egui_glow = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui_glow" }
+egui_extras = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui_extras" }
+egui_kittest = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui_kittest" }
+egui_system_font_provider = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui_system_font_provider" }
+eframe = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/eframe" }
+egui_demo_lib = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui_demo_lib" }
+egui_inspection = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/egui_inspection" }
+winit = { path = "../winit-a517b3846ee8457d84ee4975110bfda6797c44dc" }
+
+[profile.dev.package.epaint]
+opt-level = 2
+[profile.dev.package.egui]
+opt-level = 2
+[profile.dev.package.emath]
+opt-level = 2
+[profile.dev.package.ecolor]
+opt-level = 2
+[profile.dev.package.skrifa]
+opt-level = 2
+[profile.dev.package.strix-plot]
+opt-level = 2
+[profile.dev.package.strix-calc]
+opt-level = 2
+[profile.dev.package.nucleo]
+opt-level = 2
+[profile.dev.package.formula-motor]
+opt-level = 2
+[profile.dev.package.gridcraft-formula]
+opt-level = 2
+[profile.dev.package.gridcraft-functions]
+opt-level = 2
+[profile.dev.package.gridcraft-core]
+opt-level = 2
+[profile.dev.package.hayro-interpret]
+opt-level = 2
+[profile.dev.package.hayro]
+opt-level = 2
+[profile.dev.package.hayro-syntax]
+opt-level = 2
+[profile.dev.package.vello_cpu]
+opt-level = 2
+[profile.dev.package.vello_common]
+opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.zune-jpeg]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
