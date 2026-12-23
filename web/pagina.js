@@ -143,7 +143,19 @@ window.addEventListener("unhandledrejection", (e) => { if (e.reason instanceof W
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 try {
-  await abre();
+  // Se cuenta lo que va llegando: la primera vez puede tardar.
+  const r = await fetch(new URL("tiza_bg.wasm", import.meta.url));
+  if (!r.ok) throw new Error(String(r.status));
+  const total = Number(document.documentElement.dataset.peso);
+  let va = 0;
+  const cuenta = new TransformStream({
+    transform(b, c) {
+      va += b.length;
+      if (total && !movil) di(`Abriendo la pizarra… ${Math.min(99, Math.floor((va / total) * 100))} %`, `Opening the whiteboard… ${Math.min(99, Math.floor((va / total) * 100))} %`);
+      c.enqueue(b);
+    },
+  });
+  await abre({ module_or_path: new Response(r.body.pipeThrough(cuenta), { headers: { "Content-Type": "application/wasm" } }) });
 } catch (e) {
   console.error(e);
   if (!(e instanceof WebAssembly.RuntimeError)) di("No se ha podido descargar la pizarra. Comprueba la conexión y vuelve a cargar.", "The whiteboard couldn't be downloaded. Check the connection and reload.");

@@ -12,3 +12,5 @@ cd "$aqui/../app"
 cargo +1.95.0 build -p tiza --bin tiza --profile web --target wasm32-unknown-unknown
 cp "$aqui"/*.{html,css,js,png,webmanifest} "$sale"/
 wasm-bindgen --target web --no-typescript --out-dir "$sale" --out-name tiza "$CARGO_TARGET_DIR/wasm32-unknown-unknown/web/tiza.wasm"
+# Lo que pesa, para que la página pueda decir cuánto falta.
+sed -i "s/data-peso=\"[0-9]*\"/data-peso=\"$(wc -c < "$sale/tiza_bg.wasm" | tr -d ' ')\"/" "$sale/index.html"
