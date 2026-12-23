@@ -11,7 +11,8 @@ use crate::tex;
 pub use crate::tex::Formato;
 use crate::unidades as un;
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tipo {
@@ -96,7 +97,13 @@ enum Flujo {
     Devuelve(E),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const PILA: usize = 256 << 20;
+#[cfg(target_arch = "wasm32")]
+fn con_pila<X: Send>(f: impl FnOnce() -> X + Send) -> Option<X> {
+    Some(f())
+}
+#[cfg(not(target_arch = "wasm32"))]
 fn con_pila<X: Send>(f: impl FnOnce() -> X + Send) -> Option<X> {
     std::thread::scope(|s| std::thread::Builder::new().stack_size(PILA).spawn_scoped(s, f).ok()?.join().ok())
 }
@@ -903,6 +910,19 @@ impl Hoja {
         let v = nu::flotante(&v);
         let (x, y) = (x.to_string(), y.to_string());
         Ok(move |a: f64, b: f64| nu::cev(&v, &|s| if s == x { Some(nu::C::r(a)) } else if s == y { Some(nu::C::r(b)) } else { None }).filter(|z| z.im.abs() < 1e-9 * (1.0 + z.re.abs())).map_or(f64::NAN, |z| z.re))
+    }
+    /// Función de varias variables lista para evaluar.
+    pub fn campo(&self, s: &str, xs: &[&str]) -> R<impl Fn(&[f64]) -> f64 + use<>> {
+        let xs: Vec<String> = xs.iter().map(|x| (*x).to_string()).collect();
+        let e = self.lee(lector::trocea(s)?, &xs, &mut vec![])?;
+        let mut am = self.amb();
+        xs.iter().for_each(|x| am.loc.push((x.clone(), sym(x))));
+        let v = am.ev(&e)?;
+        if let Some(s) = v.simbolos().iter().find(|s| !xs.contains(s)) {
+            return Err(format!("«{s}» no tiene valor"));
+        }
+        let v = nu::flotante(&v);
+        Ok(move |q: &[f64]| nu::cev(&v, &|s| xs.iter().position(|x| x == s).and_then(|i| q.get(i)).map(|x| nu::C::r(*x))).filter(|z| z.im.abs() < 1e-9 * (1.0 + z.re.abs())).map_or(f64::NAN, |z| z.re))
     }
     /// Lista de números de una expresión: datos de una serie.
     pub fn datos(&self, s: &str) -> R<Vec<f64>> {

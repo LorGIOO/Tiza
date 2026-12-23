@@ -50,13 +50,39 @@ pub(crate) fn opciones<T: PartialEq + Copy>(ui: &mut Ui, v: &mut T, ops: &[(T, &
         if sel || resp.hovered() {
             ui.painter().rect_filled(q, 5.0, if sel { t.checked } else { t.hover });
         }
-        ui.painter().with_clip_rect(q).text(q.center(), egui::Align2::CENTER_CENTER, s, theme::regular(12.0), if sel { t.text } else { t.text_dim });
+        // Lo que no cabe se escribe algo más pequeño antes que cortarlo.
+        let largo = ui.painter().layout_no_wrap((*s).into(), theme::regular(12.0), t.text).size().x;
+        let z = 12.0 * ((q.width() - 6.0) / largo.max(1.0)).clamp(0.78, 1.0);
+        ui.painter().with_clip_rect(q).text(q.center(), egui::Align2::CENTER_CENTER, s, theme::regular(z), if sel { t.text } else { t.text_dim });
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, *s));
         if resp.clicked() {
             *v = *k;
         }
     }
     *v != antes
+}
+/// Casilla para escribir. `sal` la distingue de sus vecinas y fija su identidad: así no pierde el
+/// foco cuando por encima aparece o desaparece algo mientras se teclea.
+pub(crate) fn campo(ui: &mut Ui, sal: impl std::hash::Hash + std::fmt::Debug, s: &mut String, ejemplo: &str, mono: bool, ancho: f32) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let f = if mono { theme::mono(13.0) } else { theme::regular(13.0) };
+    let w = if ancho > 0.0 { ancho } else { ui.available_width() };
+    ui.add(egui::TextEdit::singleline(s).id_salt(sal).margin(egui::Margin::symmetric(8, 5)).font(f.clone()).hint_text(egui::RichText::new(ejemplo).font(f).color(t.text_disabled)).desired_width(w.max(24.0)))
+}
+/// Deslizador de grosores: fino abajo, donde se nota, y con el valor escrito al lado para ponerlo exacto.
+pub(crate) fn grosor(ui: &mut Ui, x: &mut f32, min: f32, max: f32) -> bool {
+    let antes = *x;
+    let mut toca = ui.add_sized(vec2(50.0, 25.0), egui::DragValue::new(x).speed(0.05).range(min..=max).max_decimals(2)).on_hover_text(l("Haz clic para escribir el valor", "Click to type the value")).changed();
+    const K: f32 = 2.6;
+    let mut u = ((*x - min) / (max - min)).clamp(0.0, 1.0).powf(1.0 / K);
+    if desliza(ui, &mut u, 0.0..=1.0, (ui.available_width() - 4.0).clamp(60.0, 110.0)).changed() {
+        let v = min + (max - min) * u.powf(K);
+        // Pasos redondos: décimas en lo fino, medios y enteros en lo grueso.
+        let q = if v < 5.0 { 0.1 } else if v < 20.0 { 0.5 } else { 1.0 };
+        *x = ((v / q).round() * q).clamp(min, max);
+        toca = true;
+    }
+    toca && (*x - antes).abs() > 1e-6
 }
 /// Rótulo de un apartado.
 pub(crate) fn rotulo(ui: &mut Ui, s: &str) {
@@ -296,4 +322,16 @@ pub(crate) fn desplegable(ui: &mut Ui, s: &str, ancho: f32) -> Response {
 /// Marco de las barras y ventanas que flotan sobre la pizarra.
 pub(crate) fn marco(t: &Tokens) -> egui::Frame {
     egui::Frame::NONE.fill(t.menu).corner_radius(11).inner_margin(5).stroke(Stroke::new(1.0, t.border)).shadow(egui::Shadow { offset: [0, 4], blur: 18, spread: 0, color: Color32::from_black_alpha(if t.dark { 90 } else { 22 }) })
+}
+/// Teclas de un atajo, como una tecla dibujada.
+pub(crate) fn tecla(ui: &mut Ui, sal: &str, s: &str, activa: bool) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let g = ui.painter().layout_no_wrap(s.into(), theme::medium(12.0), if activa { t.accent_text } else { t.text });
+    let (r, _) = ui.allocate_exact_size(vec2((g.size().x + 16.0).max(34.0), 24.0), Sense::hover());
+    let resp = ui.interact(r, ui.scope_id().with(("tecla", sal)), Sense::click());
+    ui.painter().rect(r, 5.0, if activa { t.checked } else if resp.hovered() { t.hover } else { t.input }, Stroke::new(1.0, if activa { t.text_dim } else { t.border }), StrokeKind::Inside);
+    ui.painter().galley(r.center() - g.size() / 2.0, g, t.text);
+    let n = format!("{sal}: {s}");
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, activa, &n));
+    resp
 }

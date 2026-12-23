@@ -1,4 +1,4 @@
-TIZA · Versión local para Windows x64
+TIZA · Windows, Linux, Android y web
 
 Programa derivado de Strix (nabre, revisión 00e011c), a su vez derivado de WordCraft (storytold). Se conservan NOTICE, LICENSE-MIT, LICENSE-APACHE, ATTRIBUTION.md y los créditos de los catálogos de traducción en el directorio app. Las licencias de los recursos se incluyen junto con las fuentes. Los textos de terceros se mantienen en el idioma de origen.
 https://github.com/nabre/strix
@@ -13,5 +13,19 @@ Sólo se conservan las hojas y parte del cálculo y de los gráficos. Son nuevos
 Las páginas de PDF se dibujan con hayro y los PDF se escriben con pdf-writer (ambos MIT o Apache-2.0).
 https://github.com/LaurenzV/hayro
 https://github.com/typst/pdf-writer
+
+Las pizarras compartidas usan iroh, de n0 (MIT o Apache-2.0), y sus repetidores públicos.
+https://github.com/n0-computer/iroh
+Los libros de Excel se leen con calamine (MIT), y las zonas de los gráficos se recortan y rellenan con i_overlay e i_triangle (MIT o Apache-2.0).
+https://github.com/tafia/calamine
+https://github.com/iShape-Rust
+
+Fuera de Windows, las fórmulas usan TeX Gyre Termes, TeX Gyre Heros y Latin Modern Math, del grupo GUST (licencia GUST, en app/assets/fonts/GUST-FONT-LICENSE.txt).
+https://www.gust.org.pl/projects/e-foundry
+
+Las copias de egui y winit que se incluyen llevan pequeños cambios.
+
+Las licencias de todas las bibliotecas están en LICENCIAS.txt.
+https://github.com/LorGIOO/Tiza/blob/main/LICENCIAS.txt
 
 Tiza es un proyecto independiente. Microsoft y Word son marcas de Microsoft Corporation, que no tiene relación con él.

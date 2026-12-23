@@ -1,0 +1,80 @@
+# Publica la pizarra en la web con cada cambio de `main` y, con cada versión, el ejecutable de Linux.
+name: Publica
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+jobs:
+  web:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.sale.outputs.page_url }}
+    concurrency:
+      group: web
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin/wasm-bindgen
+            .build
+          key: web-${{ hashFiles('app/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: web-${{ hashFiles('app/Cargo.lock') }}-
+      - run: rustup toolchain install 1.95.0 --profile minimal --target wasm32-unknown-unknown
+      - run: wasm-bindgen --version | grep -q 0.2.129 || cargo +1.95.0 install --locked --force wasm-bindgen-cli --version 0.2.129
+      - run: bash web/compila.sh salida
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: salida
+      - id: sale
+        uses: actions/deploy-pages@v4
+  linux:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            .build
+          key: linux-${{ hashFiles('app/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: linux-${{ hashFiles('app/Cargo.lock') }}-
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor1 libxi6 libxrandr2 mesa-vulkan-drivers libgl1-mesa-dri xvfb xdotool imagemagick
+      - run: cargo +1.95.0 build --release -p tiza
+        working-directory: app
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/.build
+      - name: Se abre
+        run: |
+          strip .build/release/tiza
+          export HOME=$RUNNER_TEMP
+          xvfb-run -s "-screen 0 1360x860x24" bash -c '.build/release/tiza & sleep 15; import -window root linux.png; kill -0 $! && kill $!'
+          ldd .build/release/tiza
+          mv .build/release/tiza Tiza-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            Tiza-linux-x86_64
+            linux.png
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: gh release upload "$GITHUB_REF_NAME" Tiza-linux-x86_64 --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

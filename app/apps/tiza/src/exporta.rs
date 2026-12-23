@@ -47,6 +47,12 @@ pub(crate) enum Que {
     Seleccion,
     Capa,
     Todo,
+    /// Cada marco de la capa, en una hoja de su tamaño.
+    Marcos,
+}
+/// Nombre que vale para un archivo.
+pub(crate) fn limpio(s: &str) -> String {
+    s.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) || c.is_control() { '-' } else { c }).collect()
 }
 impl Pizarra {
     /// Compone lo pedido para exportarlo. Deja la pizarra como estaba.
@@ -59,23 +65,32 @@ impl Pizarra {
             self.cambia_capa(k);
             self.calcula();
             self.mide(ctx, Tokens::get(ctx).dark);
-            let ids = (que == Que::Seleccion).then_some(sel.as_slice());
-            if let Some(h) = self.hoja_de(ctx, ids, con_fondo, &mut o.imagenes) {
-                o.hojas.push(h);
+            let mut marcos: Vec<(u64, Rect)> = self.items().iter().filter(|i| matches!(i.cosa, Cosa::Marco { .. }) && (que == Que::Marcos || que == Que::Seleccion && sel.contains(&i.id))).map(|i| (i.id, i.rect())).collect();
+            if !marcos.is_empty() {
+                // En el orden en que se leen: por filas y de izquierda a derecha.
+                marcos.sort_by(|a, b| if a.1.y_range().intersects(b.1.y_range()) { a.1.min.x.total_cmp(&b.1.min.x) } else { a.1.min.y.total_cmp(&b.1.min.y) });
+                for (id, r) in marcos {
+                    let ids: Vec<u64> = self.items().iter().filter(|i| i.id != id && self.marco(i).intersects(r) && !(matches!(i.cosa, Cosa::Marco { .. }) && i.rect().contains_rect(r))).map(|i| i.id).collect();
+                    let ids: Vec<u64> = ids.into_iter().chain([id]).collect();
+                    o.hojas.extend(self.hoja_de(ctx, Some(&ids), Some((id, r)), con_fondo, &mut o.imagenes));
+                }
+                continue;
             }
+            let ids = (que == Que::Seleccion).then_some(sel.as_slice());
+            o.hojas.extend(self.hoja_de(ctx, ids, None, con_fondo, &mut o.imagenes));
         }
         self.cambia_capa(activa);
         self.sel = sel;
         self.calcula();
         o
     }
-    fn hoja_de(&mut self, ctx: &egui::Context, ids: Option<&[u64]>, con_fondo: bool, imgs: &mut Vec<Imagen>) -> Option<Hoja> {
+    fn hoja_de(&mut self, ctx: &egui::Context, ids: Option<&[u64]>, marco: Option<(u64, Rect)>, con_fondo: bool, imgs: &mut Vec<Imagen>) -> Option<Hoja> {
         let t = Tokens::get(ctx);
         let items: Vec<_> = self.items().iter().filter(|i| ids.is_none_or(|s| s.contains(&i.id))).cloned().collect();
         let r = items.iter().map(|i| self.marco(i)).reduce(Rect::union)?;
         // Una lámina de PDF sola sale con su tamaño justo; lo demás, con un margen.
         let solo_paginas = items.iter().all(|i| matches!(i.cosa, Cosa::Pagina { .. }));
-        let r = r.expand(if solo_paginas { 0.0 } else { 24.0 });
+        let r = marco.map_or_else(|| r.expand(if solo_paginas { 0.0 } else { 24.0 }), |m| m.1);
         let r = Rect::from_min_size(r.min, r.size().min(Vec2::splat(200_000.0)));
         let cam = Cam { zoom: 1.0, origen: r.min.to_vec2(), vista: Rect::from_min_size(Pos2::ZERO, r.size()) };
         let fondo = self.fondo(t.lienzo);
@@ -99,19 +114,42 @@ impl Pizarra {
             let f = self.capa().fondo.clone();
             recoge(self, &mut conv, &mut |_, p| crate::fondo::pinta(p, &cam, cam.vista, &f, t.lienzo));
         }
+        let es_marco = |i: &Arc<crate::modelo::Item>| matches!(i.cosa, Cosa::Marco { .. });
+        let mut marcos: Vec<_> = items.iter().filter(|i| es_marco(i)).collect();
+        marcos.sort_by(|a, b| b.rect().area().total_cmp(&a.rect().area()));
+        for i in marcos {
+            if marco.is_some_and(|m| m.0 == i.id) {
+                if let Cosa::Marco { fondo: Some(c), .. } = &i.cosa {
+                    recoge(self, &mut conv, &mut |_, p| {
+                        p.rect_filled(cam.vista, 0.0, crate::modelo::rgb(*c));
+                    });
+                }
+            } else {
+                recoge(self, &mut conv, &mut |z, p| z.pinta_item(p, &cam, i, &t, fondo, true));
+            }
+        }
         let paginas = |i: &Arc<crate::modelo::Item>| matches!(i.cosa, Cosa::Pagina { .. });
         for i in items.iter().filter(|i| paginas(i)) {
-            let Cosa::Pagina { doc, n } = &i.cosa else { continue };
+            let Cosa::Pagina { doc, n, marcas } = &i.cosa else { continue };
             let l = self.docs.get(doc).and_then(|d| crate::pdf::lee(d)).and_then(|p| crate::pdf::dibuja(&p, *n as usize, i.tam[0] * 2.4));
-            if let Some(l) = l {
+            if let Some(mut l) = l {
+                for (m, c) in marcas {
+                    let c = crate::lienzo::tinte(*c).to_array();
+                    let q = |x: f32, n: usize| ((x.clamp(0.0, 1.0) * n as f32) as usize).min(n);
+                    for y in q(m[1], l.h)..q(m[3], l.h) {
+                        for px in l.rgba[4 * (y * l.w + q(m[0], l.w))..4 * (y * l.w + q(m[2], l.w))].chunks_exact_mut(4) {
+                            px.iter_mut().zip(c).take(3).for_each(|(a, b)| *a = (u16::from(*a) * u16::from(b) / 255) as u8);
+                        }
+                    }
+                }
                 conv.piezas.push(Pieza::Imagen { r: cam.r(i.rect()), img: conv.imgs.len() });
                 conv.imgs.push(Imagen { w: l.w as u32, h: l.h as u32, rgba: l.rgba, jpeg: None });
             }
         }
-        if ids.is_none() {
+        if ids.is_none() || marco.is_some() {
             recoge(self, &mut conv, &mut |z, p| z.pinta_cables(p, &cam, fondo));
         }
-        for i in items.iter().filter(|i| !paginas(i)) {
+        for i in items.iter().filter(|i| !paginas(i) && !es_marco(i)) {
             if let Cosa::Imagen { datos } = &i.cosa {
                 if let Some(img) = abre(datos) {
                     conv.piezas.push(Pieza::Imagen { r: cam.r(i.rect()), img: conv.imgs.len() });
@@ -119,23 +157,31 @@ impl Pizarra {
                 }
                 continue;
             }
-            recoge(self, &mut conv, &mut |z, p| z.pinta_item(p, &cam, i, &t, fondo, true));
+            recoge(self, &mut conv, &mut |z, p| {
+                let f = z.fondo_en(i, fondo);
+                z.pinta_item(p, &cam, i, &t, f, true);
+            });
         }
         Some(Hoja { tam: r.size(), piezas: conv.piezas })
     }
     /// Pregunta dónde y guarda. El tipo sale de la extensión pedida.
     pub fn exporta(&mut self, ctx: &egui::Context, ext: &str, que: Que, con_fondo: bool) {
         let nombre = if que == Que::Todo { self.nombre.clone() } else { format!("{} - {}", self.nombre, self.capa().nombre) };
-        let limpio: String = nombre.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '-' } else { c }).collect();
-        let Some(p) = rfd::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("{limpio}.{ext}")).save_file() else { return };
         let m = self.lamina(ctx, que, con_fondo);
         let b = match ext {
             "svg" => m.svg().map(String::into_bytes),
             "png" => m.png(2.0),
             _ => m.pdf(),
         };
-        let ok = b.is_some_and(|b| std::fs::write(&p, b).is_ok());
-        self.di(ctx, if ok { l("Guardado", "Saved") } else if m.hojas.is_empty() { l("No hay nada que guardar", "Nothing to save") } else { l("No se ha podido guardar", "Couldn't save") });
+        let Some(b) = b else {
+            self.di(ctx, if m.hojas.is_empty() { l("No hay nada que guardar", "Nothing to save") } else { l("No se ha podido guardar", "Couldn't save") });
+            return;
+        };
+        match crate::sistema::guarda(&format!("{}.{ext}", limpio(&nombre)), &ext.to_uppercase(), ext, &b) {
+            crate::sistema::Guardado::Bien(_) => self.di(ctx, l("Guardado", "Saved")),
+            crate::sistema::Guardado::Mal => self.di(ctx, l("No se ha podido guardar", "Couldn't save")),
+            crate::sistema::Guardado::Cancelado => {}
+        }
     }
 }
 fn abre(datos: &str) -> Option<Imagen> {

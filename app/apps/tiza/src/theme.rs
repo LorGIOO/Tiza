@@ -168,6 +168,10 @@ pub fn aplica(ctx: &egui::Context, oscuro: bool) {
         s.spacing.interact_size.y = 26.0;
         s.spacing.menu_margin = 6.into();
         s.spacing.icon_width = 15.0;
+        s.number_formatter = egui::style::NumberFormatter::new(|x, r| {
+            let v = egui::emath::format_with_decimals_in_range(x, r);
+            if crate::i18n::coma() { v.replace('.', ",") } else { v }
+        });
         s.interaction.tooltip_delay = 0.45;
         for (k, z) in [(egui::TextStyle::Body, 12.5), (egui::TextStyle::Button, 12.5), (egui::TextStyle::Small, 11.0)] {
             s.text_styles.insert(k, regular(z));

@@ -1,21 +1,29 @@
 //! Tiza: una pizarra infinita que calcula, dibuja y representa.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+mod atajos;
 mod barras;
+mod compartida;
+mod estudio;
 mod exporta;
+mod fichas;
 mod fondo;
 mod formula;
+mod fuentes;
 mod grafica;
 mod hoja;
 mod i18n;
 mod iconos;
+mod importa;
 mod instrumentos;
 mod kit;
 mod lienzo;
+mod marcos;
 mod mates;
 mod modelo;
 mod nodos;
 mod pdf;
 mod pizarra;
+mod sistema;
 mod texto;
 mod theme;
 mod tiza;
@@ -23,11 +31,10 @@ mod unidades;
 
 use std::path::PathBuf;
 
-/// Número corto para rótulos, con la coma del idioma.
+/// Número corto para rótulos, con los separadores elegidos.
 pub(crate) fn numero(x: f64) -> String {
     let s = format!("{x:.3}");
-    let s = s.trim_end_matches('0').trim_end_matches('.').replace('-', "−");
-    if i18n::current().code() == "es" { s.replace('.', ",") } else { s }
+    strix_plot::fig::separa(s.trim_end_matches('0').trim_end_matches('.')).replace('-', "−")
 }
 
 /// La aplicación entera, lista para una ventana de eframe o para las capturas de prueba.
@@ -48,7 +55,7 @@ impl App {
     /// Pone las letras y los colores de la app en `ctx`.
     pub fn prepara(&self, ctx: &egui::Context) {
         ctx.set_fonts(theme::fuentes());
-        i18n::pon(self.z.ajustes.ingles);
+        self.z.ajustes.idioma();
         // La rueda y Ctrl+más acercan la pizarra, no la interfaz.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         theme::aplica(ctx, self.z.ajustes.oscuro);
@@ -59,7 +66,7 @@ impl App {
         self.z.muestra(ui, imagen);
         if self.ajustes.as_ref() != Some(&self.z.ajustes) {
             theme::aplica(&ctx, self.z.ajustes.oscuro);
-            i18n::pon(self.z.ajustes.ingles);
+            self.z.ajustes.idioma();
             // Con el ratón pulsado se está arrastrando un control: se guarda al soltarlo.
             if !ctx.input(|i| i.pointer.any_down()) {
                 self.z.guarda_ajustes();
@@ -93,11 +100,22 @@ impl eframe::App for App {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_exit(&mut self) {
+        self.termina();
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.termina();
     }
 }
 /// Imagen del portapapeles al pulsar Ctrl+V.
+#[cfg(target_arch = "wasm32")]
+fn pegada(_: &egui::Context) -> Option<Vec<u8>> {
+    sistema::pegada()
+}
+/// Imagen del portapapeles al pulsar Ctrl+V.
+#[cfg(not(target_arch = "wasm32"))]
 fn pegada(ctx: &egui::Context) -> Option<Vec<u8>> {
     let pide = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::V) && !i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
     if !pide {

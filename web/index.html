@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Tiza</title>
+<meta name="description" content="Pizarra infinita que calcula, dibuja y representa. Sin instalar nada.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https: wss:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#191919">
+<link rel="icon" href="icono-256.png">
+<link rel="apple-touch-icon" href="icono-256.png">
+<link rel="manifest" href="tiza.webmanifest">
+<link rel="stylesheet" href="pagina.css">
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<div id="espera"><img src="icono-256.png" alt=""><p id="mensaje">Abriendo la pizarra…</p></div>
+<noscript>Tiza necesita JavaScript para funcionar.</noscript>
+<script type="module" src="pagina.js"></script>
+</body>
+</html>

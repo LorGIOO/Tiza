@@ -5,7 +5,7 @@ use crate::iconos::{self, contorno, icono};
 use crate::instrumentos::Parte;
 use crate::mates::ERROR;
 use crate::mates::{l, visor};
-use crate::modelo::{AUTO, CM, CUERPO, Cosa, Extremo, Forma, Item, Letra, Rico, a2, clara, rgb, sobre, v};
+use crate::modelo::{AUTO, CM, CUERPO, Cosa, Extremo, Forma, Item, Letra, Rico, Tinta, a2, clara, rgb, sobre, v};
 use crate::nodos;
 use crate::pizarra::{Edicion, Modo, Pizarra};
 use crate::theme::{self, Tokens};
@@ -44,6 +44,8 @@ pub(crate) enum Gesto {
     Tamano { id: u64, esquina: u8, antes: Rect },
     Traza(Vec<Pos2>),
     Lazo(Vec<Pos2>),
+    /// Subraya el texto de un objeto desde una letra hasta otra.
+    Subraya { id: u64, de: usize, a: usize },
     Crea(Pos2),
     Une(Extremo),
     Punta { id: u64, fin: bool },
@@ -212,6 +214,12 @@ impl Pizarra {
                 // Una forma hueca y sin texto sólo se coge por el borde: deja usar lo que hay dentro.
                 (relleno.is_some() || !texto.texto.is_empty() || self.sel.contains(&i.id)) && dentro(m, &c) || c.iter().zip(c.iter().cycle().skip(1)).any(|(a, b)| dist(m, *a, *b) < tol)
             }
+            // Un marco se coge por el nombre o por el borde: dentro se trabaja como si no estuviera.
+            Cosa::Marco { .. } => {
+                let r = i.rect();
+                let n = Rect::from_min_max(r.min - vec2(0.0, crate::marcos::ROTULO / self.capa().zoom), pos2(r.max.x, r.min.y));
+                n.contains(m) || r.expand(tol).contains(m) && !r.shrink(tol).contains(m)
+            }
             _ => i.rect().expand(tol * 0.5).contains(m),
         }
     }
@@ -219,7 +227,8 @@ impl Pizarra {
         let tol = 6.0 / self.capa().zoom;
         let bajo = |f: &dyn Fn(&Item) -> bool| self.items().iter().rev().find(|i| f(i) && self.toca(i, m, tol)).map(|i| i.id);
         // Una lámina fijada no estorba para coger lo que se pone encima.
-        bajo(&|i| !i.fijo).or_else(|| bajo(&|i| i.fijo))
+        let marco = |i: &Item| matches!(i.cosa, Cosa::Marco { .. });
+        bajo(&|i| !i.fijo && !marco(i)).or_else(|| bajo(&|i| !i.fijo)).or_else(|| bajo(&|i| i.fijo))
     }
     /// Objeto al que se puede enganchar un conector en `m`, con el lado más cercano.
     fn enganche(&self, m: Pos2) -> Option<Extremo> {
@@ -227,7 +236,7 @@ impl Pizarra {
             .items()
             .iter()
             .rev()
-            .find(|i| !matches!(i.cosa, Cosa::Conector { .. } | Cosa::Trazo { .. } | Cosa::Pagina { .. }) && i.rect().expand(12.0 / self.capa().zoom).contains(m))?;
+            .find(|i| !matches!(i.cosa, Cosa::Conector { .. } | Cosa::Trazo { .. } | Cosa::Pagina { .. } | Cosa::Marco { .. }) && i.rect().expand(12.0 / self.capa().zoom).contains(m))?;
         let l = lados(i.rect());
         let k = (0..4).min_by(|a, b| l[*a].distance(m).total_cmp(&l[*b].distance(m)))?;
         Some(Extremo { id: Some(i.id), lado: k as u8, p: a2(l[k]) })
@@ -246,6 +255,11 @@ impl Pizarra {
         }
         let escribiendo = !exporta && matches!(&self.edicion, Some(Edicion::Texto { id, .. }) if *id == i.id);
         match &i.cosa {
+            Cosa::Trazo { pts, tinta: Tinta::Marcador, color, grosor } => {
+                let q: Vec<Pos2> = pts.iter().map(|q| v(*q).to_pos2()).collect();
+                let c = tiza::de_marcador(sobre(*color, fondo), clara(fondo));
+                tiza::marcador(p, &q, *grosor, cam.a(v(i.pos).to_pos2()).to_vec2(), z, c, exporta);
+            }
             Cosa::Trazo { pts, tinta, color, grosor } => {
                 let q: Vec<Pos2> = pts.iter().map(|q| cam.a((v(i.pos) + v(*q)).to_pos2())).collect();
                 tiza::trazo(p, &q, *tinta, sobre(*color, fondo), grosor * z, z);
@@ -275,7 +289,7 @@ impl Pizarra {
                     } else if let Some(e) = &d.error {
                         p.circle_filled(r.left_center() - vec2(9.0, 0.0), 2.6, ERROR);
                         p.text(r.left_bottom() + vec2(0.0, 3.0 * z), Align2::LEFT_TOP, e, theme::regular((11.0 * z).max(7.0)), ERROR);
-                    } else if let Some(a) = self.calc.salidas.get(&i.id).and_then(|s| s.aviso.as_ref()).filter(|_| self.sel.contains(&i.id)) {
+                    } else if let Some(a) = self.calc.salidas.get(&i.id).and_then(|s| s.aviso.as_ref()).filter(|_| f.resuelve() && self.sel.contains(&i.id)) {
                         p.text(r.left_bottom() + vec2(0.0, 6.0), Align2::LEFT_TOP, a, theme::regular(11.0), t.orange);
                     }
                 }
@@ -293,7 +307,7 @@ impl Pizarra {
                 });
                 p.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
             }
-            Cosa::Pagina { doc, n } => {
+            Cosa::Pagina { doc, n, marcas } => {
                 p.rect_filled(r.translate(vec2(0.0, 2.0)).expand(1.0), 0.0, Color32::from_black_alpha(40));
                 p.rect_filled(r, 0.0, Color32::WHITE);
                 if !exporta {
@@ -304,6 +318,10 @@ impl Pizarra {
                     } else {
                         p.text(r.center(), Align2::CENTER_CENTER, format!("{}", n + 1), theme::regular(22.0 * z), Color32::from_gray(170));
                     }
+                }
+                if !exporta {
+                    let t = self.docs.get(doc).cloned().and_then(|d| self.paginas.textura(p.ctx(), doc, &d, *n, i.tam[0], z * p.ctx().pixels_per_point()));
+                    pinta_marcas(p, r, marcas, t);
                 }
             }
             Cosa::Hoja { libro } => {
@@ -340,6 +358,19 @@ impl Pizarra {
                     }
                 }
             }
+            Cosa::Marco { nombre, fondo: f } => {
+                if let Some(c) = f {
+                    p.rect_filled(r, 0.0, rgb(*c));
+                }
+                let mio = !exporta && self.sel.contains(&i.id);
+                let c = sobre(AUTO, fondo);
+                p.rect_stroke(r, 0.0, Stroke::new(1.0, c.gamma_multiply(if mio { 0.8 } else { 0.3 })), StrokeKind::Inside);
+                let q = crate::marcos::rotulo(r);
+                if r.width() > 26.0 {
+                    p.with_clip_rect(q.intersect(p.clip_rect())).text(q.left_center() - vec2(0.0, 1.0), Align2::LEFT_CENTER, nombre, theme::medium(12.0), c.gamma_multiply(if mio { 0.95 } else { 0.6 }));
+                }
+            }
+            Cosa::Documento { nombre, peso, .. } => crate::marcos::tarjeta(p, r, nombre, *peso, z, t, clara(fondo)),
             Cosa::Texto { .. } => {}
         }
         if !escribiendo
@@ -347,10 +378,20 @@ impl Pizarra {
             && !texto.texto.is_empty()
         {
             let q = hueco(i, r, z);
+            let cita = self.citas_texto(texto);
+            let texto = cita.as_ref().unwrap_or(texto);
             let g = self.galera(p.ctx(), i, texto, &texto.texto, q.size(), z, detras(i, fondo));
             let y = if matches!(i.cosa, Cosa::Texto { .. }) { q.min.y } else { q.center().y - g.size().y / 2.0 };
             let ancho = if matches!(i.cosa, Cosa::Texto { .. }) { r.width() - 6.0 * z } else { q.width() };
             p.galley(pos2(q.min.x + ancho * f32::from(texto.alinea) / 2.0, y), g, Color32::BLACK);
+        }
+        // Número y descripción debajo; los de una fórmula van con ella.
+        if let Some(f) = i.ficha.as_ref().filter(|_| !matches!(i.cosa, Cosa::Mate(_))) {
+            let nota = Some(f.nota.trim()).filter(|s| f.ver && !s.is_empty());
+            let s: Vec<&str> = self.citas.numeros.get(&i.id).map(String::as_str).into_iter().chain(nota).collect();
+            if !s.is_empty() {
+                p.text(r.center_bottom() + vec2(0.0, 7.0 * z), Align2::CENTER_TOP, s.join(".  "), theme::regular(13.0 * z), sobre(AUTO, fondo).gamma_multiply(0.75));
+            }
         }
         if !exporta && i.fijo && self.sel.contains(&i.id) {
             icono(p, Rect::from_center_size(r.right_top() + vec2(10.0, -10.0), Vec2::splat(15.0)), "fijar", t.text);
@@ -424,15 +465,24 @@ impl Pizarra {
         let fondo = self.fondo(t.lienzo);
         crate::fondo::pinta(&p, &cam, self.vista, &self.capa().fondo, t.lienzo);
         let v: Vec<Arc<Item>> = self.items().to_vec();
+        let relleno = v.iter().any(|i| matches!(i.cosa, Cosa::Marco { fondo: Some(_), .. }));
+        // Los marcos, debajo de todo y los grandes antes que los que llevan dentro.
+        let mut marcos: Vec<&Arc<Item>> = v.iter().filter(|i| matches!(i.cosa, Cosa::Marco { .. })).collect();
+        marcos.sort_by(|a, b| b.rect().area().total_cmp(&a.rect().area()));
+        for i in marcos {
+            self.pinta_item(&p, &cam, i, t, fondo, false);
+        }
         // Las páginas van siempre detrás de lo que se escribe encima.
         for i in v.iter().filter(|i| matches!(i.cosa, Cosa::Pagina { .. })) {
             self.pinta_item(&p, &cam, i, t, fondo, false);
         }
         self.pinta_cables(&p, &cam, fondo);
-        for i in v.iter().filter(|i| !matches!(i.cosa, Cosa::Pagina { .. })) {
-            self.pinta_item(&p, &cam, i, t, fondo, false);
+        for i in v.iter().filter(|i| !matches!(i.cosa, Cosa::Pagina { .. } | Cosa::Marco { .. })) {
+            let f = if relleno { self.fondo_en(i, fondo) } else { fondo };
+            self.pinta_item(&p, &cam, i, t, f, false);
         }
-        self.pinta_seleccion(&p, &cam, t, fondo);
+        let f = if let ([id], true) = (self.sel.as_slice(), relleno) { self.item(*id).map_or(fondo, |i| self.fondo_en(i, fondo)) } else { fondo };
+        self.pinta_seleccion(&p, &cam, t, f);
         let guia = sobre(AUTO, fondo);
         for g in &self.guias {
             p.extend(Shape::dashed_line(&g.map(|q| cam.a(q)), Stroke::new(1.0, guia.gamma_multiply(0.5)), 4.0, 4.0));
@@ -456,8 +506,14 @@ impl Pizarra {
                 if let Modo::Lapiz(k) = self.modo
                     && let Some((ti, c, w)) = self.ajustes.lapices.get(k).copied()
                 {
+                    if ti == Tinta::Marcador {
+                        let c = tiza::de_marcador(sobre(c, fondo), clara(fondo));
+                        tiza::marcador(&p, v, w, cam.a(Pos2::ZERO).to_vec2(), cam.zoom, c, false);
+                    }
                     let v: Vec<Pos2> = v.iter().map(|q| cam.a(*q)).collect();
-                    tiza::trazo(&p, &v, ti, sobre(c, fondo), w * cam.zoom, cam.zoom);
+                    if ti != Tinta::Marcador {
+                        tiza::trazo(&p, &v, ti, sobre(c, fondo), w * cam.zoom, cam.zoom);
+                    }
                     if let (Gesto::TrazaRecta { pts, .. }, [a, .., b]) = (&self.gesto, v.as_slice())
                         && pts.len() > 1
                     {
@@ -465,6 +521,18 @@ impl Pizarra {
                         etiqueta(&p, *a + (*b - *a) / 2.0 - vec2(0.0, 22.0), &format!("{} cm", crate::numero(f64::from((cm * 100.0).round() / 100.0))), t);
                     }
                 }
+            }
+            Gesto::Subraya { id, de, a } if self.movido => {
+                let (id, de, a) = (*id, *de, *a);
+                let c = tiza::de_marcador(sobre(self.tinta_actual().1, fondo), true);
+                for r in self.renglones_de(ui.ctx(), id, de, a) {
+                    p.rect_filled(cam.r(r), 2.5 * cam.zoom, c);
+                }
+            }
+            Gesto::Crea(a) if self.modo == Modo::Marco => {
+                let r = Rect::from_two_pos(*a, self.ultimo);
+                p.rect_stroke(cam.r(r), 0.0, raya, StrokeKind::Middle);
+                etiqueta(&p, cam.r(r).center_bottom() + vec2(0.0, 16.0), &format!("{:.0} × {:.0}", r.width(), r.height()), t);
             }
             Gesto::Crea(a) => {
                 if let Modo::Forma(f) = self.modo {
@@ -506,7 +574,12 @@ impl Pizarra {
         if let Some(c) = &self.compas {
             if let Some((d, g)) = c.arco.filter(|a| a.1.abs() > 1e-3) {
                 let v: Vec<Pos2> = c.puntos(d, g, cam.zoom).iter().map(|q| cam.a(*q)).collect();
-                tiza::trazo(&p, &v, lapiz.0, sobre(lapiz.1, fondo), lapiz.2 * cam.zoom, cam.zoom);
+                if lapiz.0 == Tinta::Marcador {
+                    let v = c.puntos(d, g, cam.zoom);
+                    tiza::marcador(&p, &v, lapiz.2, cam.a(Pos2::ZERO).to_vec2(), cam.zoom, tiza::de_marcador(sobre(lapiz.1, fondo), clara(fondo)), false);
+                } else {
+                    tiza::trazo(&p, &v, lapiz.0, sobre(lapiz.1, fondo), lapiz.2 * cam.zoom, cam.zoom);
+                }
             }
             c.pinta(&p, &cam, t, sobre(lapiz.1, fondo));
         }
@@ -535,9 +608,19 @@ impl Pizarra {
         }
         if self.items().is_empty() && self.edicion.is_none() && matches!(self.gesto, Gesto::Nada) && self.cruz.is_none() && self.modo == Modo::Elige {
             let c = self.libre.center() - vec2(0.0, 30.0);
-            p.text(c, Align2::CENTER_CENTER, l("Haz clic donde quieras y escribe", "Click anywhere and type"), theme::medium(16.0), guia.gamma_multiply(0.6));
-            let s = l("Las fórmulas van en LaTeX y se calculan con Intro. Para un texto, empieza con comillas.", "Formulas are LaTeX and calculate on Enter. For plain text, start with a quote.");
-            p.text(c + vec2(0.0, 24.0), Align2::CENTER_CENTER, s, theme::regular(12.5), guia.gamma_multiply(0.42));
+            let (dice, sigue) = if crate::sistema::tactil() {
+                (l("Toca dos veces donde quieras y escribe", "Double-tap anywhere and type"), l("Las fórmulas van en LaTeX. Si acaban en =, se calculan.", "Formulas are LaTeX. If they end in =, they are calculated."))
+            } else {
+                (
+                    l("Haz clic donde quieras y escribe", "Click anywhere and type"),
+                    l("Las fórmulas van en LaTeX. Si acaban en =, se calculan. Para un texto, empieza con comillas.", "Formulas are LaTeX. If they end in =, they are calculated. For plain text, start with a quote."),
+                )
+            };
+            p.text(c, Align2::CENTER_CENTER, dice, theme::medium(16.0), guia.gamma_multiply(0.6));
+            let mut j = egui::text::LayoutJob::simple(sigue.into(), theme::regular(12.5), guia.gamma_multiply(0.42), self.libre.width() - 48.0);
+            j.halign = egui::Align::Center;
+            let g = p.layout_job(j);
+            p.galley(c + vec2(0.0, 18.0), g, guia);
         }
     }
     /// El lápiz con el que se dibuja ahora mismo (también con la regla y el compás).
@@ -554,12 +637,28 @@ impl Pizarra {
     fn raton(&mut self, ui: &Ui, resp: &egui::Response) {
         let ctx = ui.ctx();
         let (hover, pos, abajo, pulsa, suelta, medio, espacio, md) = ctx.input(|i| {
-            (i.pointer.hover_pos(), i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.middle_down(), i.key_down(Key::Space), i.modifiers)
+            (i.pointer.hover_pos(), i.pointer.latest_pos().or(i.pointer.interact_pos()), i.pointer.primary_down(), i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.middle_down(), i.key_down(Key::Space), i.modifiers)
         });
         let encima = resp.contains_pointer();
         let escribe = self.edicion.is_some();
+        // Con dos dedos se mueve y se acerca la vista, sea cual sea la herramienta.
+        if let Some(t) = ctx.multi_touch() {
+            if self.vista.contains(t.center_pos) {
+                self.gesto = Gesto::Nada;
+                self.guias.clear();
+                self.suelta_vista();
+                let zoom = self.capa().zoom;
+                self.capa_mut().origen -= t.translation_delta / zoom;
+                self.acerca(t.zoom_delta, t.center_pos);
+                ctx.request_repaint();
+            }
+            return;
+        }
         if encima && let Some(q) = hover {
             let (z, s) = ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta()));
+            if (z - 1.0).abs() > 1e-4 || s != Vec2::ZERO {
+                self.suelta_vista();
+            }
             if (z - 1.0).abs() > 1e-4 {
                 self.acerca(z, q);
             } else if s != Vec2::ZERO {
@@ -577,14 +676,21 @@ impl Pizarra {
         let m = cam.de(q);
         if medio && encima || matches!(self.gesto, Gesto::Pan) {
             let d = ctx.input(|i| i.pointer.delta());
+            if d != Vec2::ZERO {
+                self.suelta_vista();
+            }
             self.capa_mut().origen -= d / cam.zoom;
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         // Dos clics: editar.
         if resp.double_clicked() && matches!(self.modo, Modo::Elige) {
             self.gesto = Gesto::Nada;
-            if let Some(id) = self.bajo(m) {
-                self.edita(id);
+            match self.bajo(m) {
+                Some(id) => self.edita(id),
+                // En un hueco, una fórmula: con pantalla táctil es lo que saca el teclado.
+                None => {
+                    self.nueva_mate(m, "");
+                }
             }
             return;
         }
@@ -593,7 +699,12 @@ impl Pizarra {
             self.ultimo = m;
             self.movido = false;
             self.guias.clear();
-            if espacio && !escribe || self.modo == Modo::Mano {
+            let con = crate::sistema::puntero();
+            if con == crate::sistema::Puntero::Lapiz {
+                self.ajustes.con_lapiz = true;
+            }
+            let palma = con == crate::sistema::Puntero::Dedo && self.ajustes.con_lapiz && !self.ajustes.dedo && matches!(self.modo, Modo::Lapiz(_) | Modo::Goma | Modo::Laser);
+            if espacio && !escribe || self.modo == Modo::Mano || palma {
                 self.gesto = Gesto::Pan;
             } else {
                 self.pulsa(m, q, md);
@@ -618,10 +729,12 @@ impl Pizarra {
         self.ultimo = m;
         if encima && !abajo {
             use egui::CursorIcon as I;
+            let en_texto = matches!(self.modo, Modo::Lapiz(_)) && self.letra_en(m).is_some();
             let i = match self.modo {
                 _ if self.compas.as_ref().is_some_and(|c| c.parte(&cam, q).is_some()) => I::Grab,
                 Modo::Mano => I::Grab,
-                Modo::Lapiz(_) | Modo::Laser | Modo::Forma(_) | Modo::Conecta | Modo::Lazo => I::Crosshair,
+                Modo::Lapiz(_) if en_texto => I::Text,
+                Modo::Lapiz(_) | Modo::Laser | Modo::Forma(_) | Modo::Conecta | Modo::Lazo | Modo::Marco => I::Crosshair,
                 Modo::Goma => I::None,
                 Modo::Texto | Modo::Mate => I::Text,
                 Modo::Elige => match self.asa(q) {
@@ -720,7 +833,7 @@ impl Pizarra {
                     self.cruz = None;
                 }
             }
-            Modo::Lapiz(_) => self.gesto = Gesto::Traza(vec![m]),
+            Modo::Lapiz(_) => self.gesto = self.letra_en(m).map_or(Gesto::Traza(vec![m]), |(id, k)| Gesto::Subraya { id, de: k, a: k }),
             Modo::Laser => self.gesto = Gesto::Traza(vec![]),
             Modo::Goma => {
                 self.recuerda();
@@ -728,7 +841,7 @@ impl Pizarra {
                 self.borra_en(m);
             }
             Modo::Lazo => self.gesto = Gesto::Lazo(vec![m]),
-            Modo::Forma(_) => self.gesto = Gesto::Crea(m),
+            Modo::Forma(_) | Modo::Marco => self.gesto = Gesto::Crea(m),
             Modo::Conecta => self.gesto = Gesto::Une(self.enganche(m).unwrap_or(Extremo { id: None, lado: 0, p: a2(m) })),
             Modo::Nota => {
                 let mut texto = Rico::de("", Letra { cuerpo: 20.0, color: AUTO, resalte: None, ..self.ajustes.letra.clone() });
@@ -747,8 +860,10 @@ impl Pizarra {
                 self.modo = Modo::Elige;
             }
             Modo::Nodo(c) => {
-                self.nuevo_nodo(m - vec2(10.0, 12.0), c);
+                let id = self.nuevo_nodo(m - vec2(10.0, 12.0), c);
                 self.modo = Modo::Elige;
+                self.edita(id);
+                self.panel.foco = c == nodos::Clase::Grafica;
             }
             Modo::Mano => {}
         }
@@ -832,7 +947,10 @@ impl Pizarra {
         } else if !self.sel.contains(&id) {
             self.sel = vec![id];
         }
-        self.base = self.items().iter().filter(|i| self.sel.contains(&i.id) && !i.fijo).map(|i| (**i).clone()).collect();
+        // Con un marco va todo lo que tiene dentro, también lo que está fijo.
+        let sueltos: Vec<u64> = self.sel.iter().copied().filter(|s| self.item(*s).is_some_and(|i| !i.fijo)).collect();
+        let van = self.con_contenido(&sueltos);
+        self.base = self.items().iter().filter(|i| van.contains(&i.id)).map(|i| (**i).clone()).collect();
         self.gesto = if self.base.is_empty() { Gesto::Marco(m) } else { Gesto::Mueve };
     }
     fn lee_curva(&self, p: &Painter, r: Rect, g: &strix_plot::PlotRendered, t: &Tokens) {
@@ -860,8 +978,118 @@ impl Pizarra {
             n.desliza(n.min + (n.max - n.min) * k);
         }
     }
+    // ------------------------------------------------------------ subrayar texto
+    /// Galera de un texto de la pizarra a tamaño natural y dónde empieza.
+    fn galera_de(&self, ctx: &egui::Context, i: &Item) -> Option<(Arc<egui::Galley>, Pos2)> {
+        let texto = self.rico(i.id).filter(|t| !t.texto.is_empty())?;
+        let q = hueco(i, i.rect(), 1.0);
+        let g = self.galera(ctx, i, texto, &texto.texto, q.size(), 1.0, Color32::BLACK);
+        let suelto = matches!(i.cosa, Cosa::Texto { .. });
+        let y = if suelto { q.min.y } else { q.center().y - g.size().y / 2.0 };
+        let ancho = if suelto { i.tam[0] - 6.0 } else { q.width() };
+        // La galera se coloca por su lado de alineación; aquí interesa la esquina.
+        Some((g, pos2(q.min.x + ancho * f32::from(texto.alinea) / 2.0, y)))
+    }
+    /// Texto bajo el marcador, si subraya texto y lo hay.
+    fn letra_en(&mut self, m: Pos2) -> Option<(u64, usize)> {
+        if self.ajustes.subraya != 0 || self.tinta_actual().0 != Tinta::Marcador {
+            return None;
+        }
+        let i = self.items().iter().rev().find(|i| matches!(i.cosa, Cosa::Pagina { .. } | Cosa::Texto { .. } | Cosa::Nota { .. } | Cosa::Forma { .. }) && i.rect().contains(m))?.clone();
+        if let Cosa::Pagina { doc, n, .. } = &i.cosa {
+            let d = self.docs.get(doc)?.clone();
+            let v = self.paginas.letras(doc, &d, *n);
+            let q = ((m - i.rect().min) / i.rect().size()).to_pos2();
+            return v.iter().position(|l| l.r.expand2(l.r.size() * vec2(0.45, 0.12)).contains(q)).map(|k| (i.id, k));
+        }
+        // Encima de un texto de la pizarra siempre se subraya.
+        self.rico(i.id).filter(|t| !t.texto.is_empty()).map(|_| (i.id, usize::MAX))
+    }
+    fn letra_cerca(&mut self, ctx: &egui::Context, id: u64, m: Pos2) -> Option<usize> {
+        let i = self.item(id)?.clone();
+        if let Cosa::Pagina { doc, n, .. } = &i.cosa {
+            let d = self.docs.get(doc)?.clone();
+            let v = self.paginas.letras(doc, &d, *n);
+            let e = i.rect().size();
+            let q = (m - i.rect().min) / e;
+            // El renglón más cercano pesa más que la letra más cercana.
+            let lejos = |l: &crate::pdf::LetraPdf| {
+                let d = vec2((l.r.min.x - q.x).max(q.x - l.r.max.x).max(0.0), (l.r.min.y - q.y).max(q.y - l.r.max.y).max(0.0)) * e;
+                d.x + d.y * 6.0
+            };
+            return v.iter().enumerate().min_by(|a, b| lejos(a.1).total_cmp(&lejos(b.1))).map(|x| x.0);
+        }
+        let (g, o) = self.galera_de(ctx, &i)?;
+        let q = m - o;
+        Some(g.cursor_from_pos(vec2(q.x, q.y.clamp(1.0, (g.size().y - 1.0).max(1.0)))).index.0)
+    }
+    /// Rectángulos, en la pizarra, de las letras de `a` a `b` de un objeto.
+    fn renglones_de(&mut self, ctx: &egui::Context, id: u64, a: usize, b: usize) -> Vec<Rect> {
+        let Some(i) = self.item(id).cloned() else { return vec![] };
+        if let Cosa::Pagina { doc, n, .. } = &i.cosa {
+            let Some(d) = self.docs.get(doc).cloned() else { return vec![] };
+            let (o, e) = (i.rect().min, i.rect().size());
+            return crate::pdf::renglones(&self.paginas.letras(doc, &d, *n), a, b).into_iter().map(|r| Rect::from_min_max(o + r.min.to_vec2() * e, o + r.max.to_vec2() * e)).collect();
+        }
+        let Some((g, o)) = self.galera_de(ctx, &i) else { return vec![] };
+        let (a, b) = (a.min(b), a.max(b));
+        let mut n = 0;
+        let mut v = vec![];
+        for f in &g.rows {
+            let largo = f.row.glyphs.len();
+            let (x, y) = (a.clamp(n, n + largo) - n, b.clamp(n, n + largo) - n);
+            if y > x {
+                let s = &f.row.glyphs[x..y];
+                let (p, q) = (&s[0], &s[s.len() - 1]);
+                v.push(Rect::from_min_max(pos2(p.pos.x, 0.0), pos2(q.pos.x + q.advance_width, f.row.size.y)).translate(o.to_vec2() + f.pos.to_vec2()));
+            }
+            n += largo + usize::from(f.ends_with_newline);
+        }
+        v
+    }
+    /// Subraya con el color del marcador; si ya lo estaba con ese color, lo quita.
+    fn subraya(&mut self, id: u64, a: usize, b: usize) {
+        let c = self.tinta_actual().1;
+        let Some(i) = self.item(id).cloned() else { return };
+        self.recuerda();
+        if let Cosa::Pagina { doc, n, .. } = &i.cosa {
+            let Some(d) = self.docs.get(doc).cloned() else { return };
+            let v = crate::pdf::renglones(&self.paginas.letras(doc, &d, *n), a, b);
+            if let Some(Cosa::Pagina { marcas, .. }) = self.muta(id).map(|i| &mut i.cosa) {
+                for r in v {
+                    let n = Rect::from_min_max(pos2(r.min.x, r.min.y), pos2(r.max.x, r.max.y));
+                    let de = |m: &[f32; 4]| Rect::from_min_max(pos2(m[0], m[1]), pos2(m[2], m[3]));
+                    let mismo = |m: &([f32; 4], crate::modelo::Rgb3)| de(&m.0).intersects(n) && (de(&m.0).center().y - n.center().y).abs() < n.height() * 0.4;
+                    if marcas.iter().any(|m| m.1 == c && de(&m.0).expand(1e-4).contains_rect(n)) {
+                        marcas.retain(|m| !mismo(m));
+                        continue;
+                    }
+                    // En el mismo renglón no se pasa dos veces: se junta con lo que hubiera.
+                    let u = marcas.iter().filter(|m| m.1 == c && mismo(m)).fold(n, |u, m| u.union(de(&m.0)));
+                    marcas.retain(|m| !mismo(m));
+                    marcas.push(([u.min.x, u.min.y, u.max.x, u.max.y], c));
+                }
+            }
+        } else if let Some(t) = self.rico_mut(id) {
+            let (a, b) = (a.min(b), a.max(b));
+            let ya = (a..b).all(|k| t.letra(k).resalte == Some(c));
+            t.aplica(a, b, &|l| l.resalte = (!ya).then_some(c));
+        }
+    }
     fn borra_en(&mut self, m: Pos2) {
         let z = self.capa().zoom;
+        // El subrayado de un PDF se quita al pasar la goma, sin tocar la página.
+        let con: Vec<u64> = self.items().iter().filter(|i| matches!(&i.cosa, Cosa::Pagina { marcas, .. } if !marcas.is_empty()) && i.rect().contains(m)).map(|i| i.id).collect();
+        for id in con {
+            let Some(o) = self.item(id).map(Item::rect) else { continue };
+            let q = (m - o.min) / o.size();
+            let toca = |m: &([f32; 4], crate::modelo::Rgb3)| (m.0[0]..=m.0[2]).contains(&q.x) && (m.0[1]..=m.0[3]).contains(&q.y);
+            if matches!(self.item(id).map(|i| &i.cosa), Some(Cosa::Pagina { marcas, .. }) if marcas.iter().any(toca))
+                && let Some(Cosa::Pagina { marcas, .. }) = self.muta(id).map(|i| &mut i.cosa)
+            {
+                marcas.retain(|m| !toca(m));
+            }
+        }
         let (a, r) = (self.ultimo, self.ajustes.goma / z);
         let n = ((m.distance(a) / (r * 0.5)).ceil() as usize).clamp(1, 400);
         let q: Vec<Pos2> = (0..=n).map(|k| a + (m - a) * (k as f32 / n as f32)).collect();
@@ -885,7 +1113,7 @@ impl Pizarra {
                 let Some(r) = t.iter().map(|q| Rect::from_min_max(*q, *q)).reduce(Rect::union) else { continue };
                 let id = self.nuevo_id();
                 let pts = t.iter().map(|q| a2((*q - r.min).to_pos2())).collect();
-                let n = Item { id, pos: a2(r.min), tam: [r.width(), r.height()], fijo: false, cosa: Cosa::Trazo { pts, tinta: *tinta, color: *color, grosor: *grosor } };
+                let n = Item { id, pos: a2(r.min), tam: [r.width(), r.height()], fijo: false, ficha: None, cosa: Cosa::Trazo { pts, tinta: *tinta, color: *color, grosor: *grosor } };
                 self.capa_mut().items.insert(k + j, Arc::new(n));
             }
         }
@@ -932,10 +1160,12 @@ impl Pizarra {
                     Modo::Laser => self.laser.push((m, ctx.input(|i| i.time))),
                     Modo::Goma => self.borra_en(m),
                     _ => {
-                        if md.shift {
-                            // Con Mayús sale una recta.
-                            v.truncate(1);
-                            v.push(m);
+                        let recto = self.tinta_actual().0 == Tinta::Marcador && self.ajustes.subraya == 1;
+                        if (md.shift || recto) && let Some(a) = v.first().copied() {
+                            // Una recta, que se endereza cuando casi es horizontal o vertical.
+                            let d = m - a;
+                            let b = if d.y.abs() < d.x.abs() * 0.07 { pos2(m.x, a.y) } else if d.x.abs() < d.y.abs() * 0.07 { pos2(a.x, m.y) } else { m };
+                            v = vec![a, b];
                         } else if v.last().is_none_or(|a| a.distance(m) * zoom > 1.2) {
                             v.push(m);
                         }
@@ -947,6 +1177,11 @@ impl Pizarra {
                 pts.truncate(1);
                 pts.push(o + d * (m - o).dot(d));
                 self.gesto = Gesto::TrazaRecta { o, d, pts };
+            }
+            Gesto::Subraya { id, de, a } => {
+                let a = self.letra_cerca(ctx, id, m).unwrap_or(a);
+                let de = if de == usize::MAX { self.letra_cerca(ctx, id, self.inicio).unwrap_or(a) } else { de };
+                self.gesto = Gesto::Subraya { id, de, a };
             }
             Gesto::Lazo(mut v) => {
                 if v.last().is_none_or(|a| a.distance(m) * zoom > 3.0) {
@@ -1021,7 +1256,7 @@ impl Pizarra {
             return d;
         }
         let cam = self.cam();
-        let caja = self.base.iter().filter(|i| !matches!(i.cosa, Cosa::Conector { .. } | Cosa::Trazo { .. })).map(Item::rect).reduce(Rect::union);
+        let caja = self.base.iter().filter(|i| self.sel.contains(&i.id) && !matches!(i.cosa, Cosa::Conector { .. } | Cosa::Trazo { .. })).map(Item::rect).reduce(Rect::union);
         let Some(r) = caja.map(|r| r.translate(d)) else { return d };
         let vis = Rect::from_min_max(cam.de(self.vista.min), cam.de(self.vista.max));
         let otros: Vec<Rect> = self
@@ -1049,13 +1284,16 @@ impl Pizarra {
         let sy = if esquina < 2 { -1.0 } else { 1.0 };
         let mut t = vec2((m.x - fijo.x) * sx, (m.y - fijo.y) * sy).max(Vec2::splat(12.0));
         let Some(base) = self.base.first().cloned() else { return };
-        let libre = matches!(base.cosa, Cosa::Forma { .. } | Cosa::Nota { .. } | Cosa::Hoja { .. } | Cosa::Grafica { .. } | Cosa::Nodo(_) | Cosa::Trazo { .. });
+        let libre = matches!(base.cosa, Cosa::Forma { .. } | Cosa::Nota { .. } | Cosa::Hoja { .. } | Cosa::Grafica { .. } | Cosa::Nodo(_) | Cosa::Trazo { .. } | Cosa::Marco { .. } | Cosa::Documento { .. });
         if !libre || may {
             let k = (t.x / antes.width().max(1.0)).max(t.y / antes.height().max(1.0)).clamp(0.05, 40.0);
             t = antes.size() * k;
         }
         if matches!(base.cosa, Cosa::Hoja { .. } | Cosa::Grafica { .. } | Cosa::Nodo(_)) {
             t = t.max(vec2(140.0, 90.0));
+        }
+        if matches!(base.cosa, Cosa::Documento { .. }) {
+            t = t.max(vec2(110.0, 44.0));
         }
         let k = t / antes.size().max(Vec2::splat(1.0));
         let Some(i) = self.muta(id) else { return };
@@ -1083,7 +1321,7 @@ impl Pizarra {
             Gesto::Marco(a) => {
                 if self.movido {
                     let r = Rect::from_two_pos(a, m);
-                    let v: Vec<u64> = self.items().iter().filter(|i| !i.fijo && (r.contains_rect(self.marco(i)) || r.intersects(self.marco(i)) && !matches!(i.cosa, Cosa::Conector { .. }))).map(|i| i.id).collect();
+                    let v: Vec<u64> = self.items().iter().filter(|i| !i.fijo && (r.contains_rect(self.marco(i)) || r.intersects(self.marco(i)) && !matches!(i.cosa, Cosa::Conector { .. } | Cosa::Marco { .. }))).map(|i| i.id).collect();
                     if !md.shift {
                         self.sel.clear();
                     }
@@ -1104,6 +1342,7 @@ impl Pizarra {
                     .iter()
                     .filter(|i| match &i.cosa {
                         Cosa::Trazo { pts, .. } => pts.iter().filter(|q| dentro((v(i.pos) + v(**q)).to_pos2(), &z)).count() * 2 > pts.len(),
+                        Cosa::Marco { .. } => !i.fijo && [i.rect().min, i.rect().right_top(), i.rect().max, i.rect().left_bottom()].iter().all(|q| dentro(*q, &z)),
                         _ => !i.fijo && dentro(self.marco(i).center(), &z),
                     })
                     .map(|i| i.id)
@@ -1115,6 +1354,7 @@ impl Pizarra {
                     self.pon_trazo(&aligera(&v, 0.35 / zoom));
                 }
             }
+            Gesto::Subraya { id, de, a } if self.movido => self.subraya(id, de, a),
             Gesto::Compas(Parte::Mina) => {
                 if let Some(c) = &mut self.compas
                     && let Some((d, g)) = c.arco.take()
@@ -1122,6 +1362,15 @@ impl Pizarra {
                 {
                     let v = c.puntos(d, g, zoom.max(1.0));
                     self.pon_trazo(&aligera(&v, 0.02));
+                }
+            }
+            Gesto::Crea(a) if self.modo == Modo::Marco => {
+                let mut r = Rect::from_two_pos(a, m);
+                if md.shift {
+                    r = Rect::from_min_size(r.min, Vec2::splat(r.width().max(r.height())));
+                }
+                if self.movido && r.width().min(r.height()) >= 20.0 {
+                    self.nuevo_marco(r, None);
                 }
             }
             Gesto::Crea(a) => {
@@ -1138,6 +1387,10 @@ impl Pizarra {
                         self.sel = vec![id];
                     }
                     self.modo = Modo::Elige;
+                    // Queda lista para escribir dentro.
+                    if let Some(id) = self.sel.first().copied() {
+                        self.edita(id);
+                    }
                 }
             }
             Gesto::Une(a) => {
@@ -1169,6 +1422,15 @@ impl Pizarra {
             _ => {}
         }
     }
+    /// Un trazo a medio hacer.
+    pub fn pinta_trazo(p: &Painter, cam: &Cam, v: &[Pos2], (tinta, color, grosor): (Tinta, crate::modelo::Rgb3, f32), fondo: Color32) {
+        if tinta == Tinta::Marcador {
+            tiza::marcador(p, v, grosor, cam.a(Pos2::ZERO).to_vec2(), cam.zoom, tiza::de_marcador(sobre(color, fondo), clara(fondo)), false);
+        } else {
+            let v: Vec<Pos2> = v.iter().map(|q| cam.a(*q)).collect();
+            tiza::trazo(p, &v, tinta, sobre(color, fondo), grosor * cam.zoom, cam.zoom);
+        }
+    }
     pub fn pon_trazo(&mut self, v: &[Pos2]) {
         let (tinta, color, grosor) = self.tinta_actual();
         if let Some(r) = v.iter().map(|q| Rect::from_min_max(*q, *q)).reduce(Rect::union) {
@@ -1180,15 +1442,12 @@ impl Pizarra {
     // ------------------------------------------------------------ teclado
     fn teclado(&mut self, ui: &Ui, id: Id, imagen: &mut Option<Vec<u8>>) {
         let ctx = ui.ctx();
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S)) {
-            self.guarda(ctx, true);
+        // Con una pregunta delante, el teclado es suyo.
+        if self.pregunta.is_some() || self.pdf_nuevo.is_some() || self.atajo_nuevo.is_some() {
+            return;
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::S)) {
-            self.guarda(ctx, false);
-        }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::O)) {
-            self.abre(ctx);
-        }
+        let foco = ctx.memory(|m| m.focused());
+        self.atiende_atajos(ctx, self.edicion.is_some() || foco.is_some() && foco != Some(id));
         if self.edicion.is_some() {
             return;
         }
@@ -1203,11 +1462,13 @@ impl Pizarra {
         for e in ctx.input(|i| i.events.clone()) {
             match &e {
                 Event::Text(s) if !s.trim().is_empty() => {
+                    // En una pantalla lenta pueden llegar varias letras a la vez.
+                    let s: &String = &ctx.input(|i| i.events.iter().filter_map(|e| if let Event::Text(s) = e { Some(s.as_str()) } else { None }).collect());
                     let p = self.cruz.unwrap_or_else(|| {
                         let q = self.libre.center() - vec2(self.libre.width() * 0.3, 60.0);
                         self.cam().de(q)
                     });
-                    if s == "\"" {
+                    if s.starts_with('"') {
                         self.nuevo_texto(p);
                     } else if let Some(ed) = {
                         self.nueva_mate(p, "");
@@ -1251,11 +1512,9 @@ impl Pizarra {
                 *c += d * 12.0;
             } else if !self.sel.is_empty() {
                 self.recuerda();
-                for i in self.sel.clone() {
-                    if let Some(i) = self.muta(i).filter(|i| !i.fijo) {
-                        i.pos = [i.pos[0] + d.x * paso, i.pos[1] + d.y * paso];
-                    }
-                }
+                let sueltos: Vec<u64> = self.sel.iter().copied().filter(|s| self.item(*s).is_some_and(|i| !i.fijo)).collect();
+                let van = self.con_contenido(&sueltos);
+                self.mueve_ids(&van, d * paso);
             }
             return;
         }
@@ -1282,28 +1541,13 @@ impl Pizarra {
                     c.y += CUERPO * 1.6;
                 }
             }
-            Key::Z if m.command => self.deshace(m.shift),
-            Key::Y if m.command => self.deshace(true),
-            Key::A if m.command => self.sel = self.items().iter().filter(|i| !i.fijo).map(|i| i.id).collect(),
-            Key::D if m.command => {
-                self.copia();
-                let v = self.copiado.clone();
-                self.duplica(v, vec2(24.0, 24.0));
-            }
+            Key::Z if m.command && m.shift => self.deshace(true),
             Key::V if m.command => {
                 if let Some(b) = imagen.take() {
                     let c = self.cruz.unwrap_or_else(|| self.cam().de(centro));
                     self.imagen(&b, c);
                 }
             }
-            Key::Plus | Key::Equals if m.command => self.acerca(1.2, centro),
-            Key::Minus if m.command => self.acerca(1.0 / 1.2, centro),
-            Key::Num0 if m.command => self.acerca(1.0 / self.capa().zoom, centro),
-            Key::T if m.command => self.nueva_capa(),
-            Key::PageDown => self.cambia_capa((self.activa + 1).min(self.capas.len() - 1)),
-            Key::PageUp => self.cambia_capa(self.activa.saturating_sub(1)),
-            Key::U if m.command => self.unidades.abierta = !self.unidades.abierta,
-            Key::F1 => self.ayuda = !self.ayuda,
             _ => ctx.request_repaint(),
         }
     }
@@ -1379,12 +1623,24 @@ impl Pizarra {
         let tid = Id::unique(("texto", id));
         let g = self.galera(ui.ctx(), &i, &rico, if rico.texto.is_empty() { " " } else { &rico.texto }, q.size(), z, fondo);
         let caja = if suelto {
-            Rect::from_min_size(q.min, vec2((r.width() - 6.0 * z).max(8.0), g.size().y))
+            Rect::from_min_size(q.min, vec2((r.width() - 6.0 * z).max(if rico.alinea == 0 { 170.0 } else { 8.0 }), g.size().y))
         } else {
             Rect::from_center_size(q.center(), vec2(q.width(), g.size().y))
         };
         if suelto {
-            ui.painter().with_clip_rect(self.vista).rect_stroke(r.expand(4.0), 4.0, Stroke::new(1.0, t.border_strong), StrokeKind::Outside);
+            // Un recuadro con sitio desde el principio, aunque aún no haya nada escrito.
+            let p = ui.painter().with_clip_rect(self.vista);
+            let vacio = rico.texto.is_empty();
+            let guia = l("Escribe aquí", "Type here");
+            let letra = rico.letra(0);
+            let g = p.layout_no_wrap(guia.into(), theme::regular((letra.cuerpo * z).clamp(12.0, 200.0)), t.text_disabled);
+            let ancho = if rico.alinea == 0 || vacio { r.width().max(if vacio { g.size().x + 16.0 } else { 0.0 }).max(180.0) } else { r.width() };
+            let m = Rect::from_min_size(r.min, vec2(ancho, r.height().max(caja.height()))).expand2(vec2(11.0, 8.0));
+            p.add(egui::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(if t.dark { 70 } else { 18 }) }.as_shape(m, 9.0));
+            p.rect(m, 9.0, fondo.lerp_to_gamma(t.menu, 0.85), Stroke::new(1.5, t.text_dim), StrokeKind::Outside);
+            if vacio {
+                p.galley(pos2(caja.min.x + 2.0, caja.center().y - g.size().y / 2.0), g, t.text_disabled);
+            }
         }
         let mut s = rico.texto.clone();
         let este = &*self;
@@ -1500,8 +1756,31 @@ impl Pizarra {
         let todo = ui.max_rect();
         let ahora = ctx.input(|i| i.time);
         self.vista = Rect::from_min_max(pos2(todo.min.x, todo.min.y + crate::barras::ALTO), todo.max);
-        self.libre = Rect::from_min_max(self.vista.min, self.vista.max - vec2(if self.panel_visible() { crate::barras::PANEL + 14.0 } else { 0.0 }, 62.0));
+        self.libre = Rect::from_min_max(self.vista.min, self.vista.max - vec2(if self.panel_visible() && !self.estrecha() { crate::barras::PANEL + 14.0 } else { 0.0 }, 62.0));
+        self.atiende_sesion(&ctx);
+        let mira = self.solo_mira();
+        if mira {
+            self.sin_cambios();
+            if self.modo != Modo::Laser {
+                self.modo = Modo::Mano;
+            }
+            self.sel.clear();
+        }
         self.calcula();
+        self.recibe(&ctx);
+        self.atiende_datos(&ctx);
+        if let Some(mut e) = self.estudio.take() {
+            let r = self.vista;
+            // Si al usarla se abre otra, manda la nueva.
+            if self.muestra_estudio(ui, r, &mut e) && self.estudio.is_none() {
+                self.estudio = Some(e);
+            }
+            self.titulo(ui, &t);
+            self.preguntas(&ctx, &t);
+            self.avisa(ui, &t);
+            self.autoguarda(ahora, false);
+            return;
+        }
         if let Some((id, mut vista)) = self.hoja.take()
             && let Some(Cosa::Hoja { libro }) = self.item(id).map(|i| i.cosa.clone())
         {
@@ -1523,13 +1802,30 @@ impl Pizarra {
             self.autoguarda(ahora, false);
             return;
         }
+        // Al salir el teclado de la pantalla, lo que se escribe no se queda debajo.
+        let alto = self.vista.height();
+        if alto < self.alto_antes - 80.0
+            && let Some(r) = self.edita_a().and_then(|i| self.item(i)).map(Item::rect)
+        {
+            let sobra = self.cam().a(r.max).y - (self.libre.max.y - 40.0);
+            if sobra > 0.0 {
+                let zoom = self.capa().zoom;
+                self.capa_mut().origen.y += sobra / zoom;
+            }
+        }
+        self.alto_antes = alto;
         let resp = ui.interact(self.vista, Id::unique("lienzo"), Sense::click_and_drag());
         self.raton(ui, &resp);
-        self.teclado(ui, resp.id, &mut imagen);
-        self.menu_contexto(&resp);
-        for f in ctx.input(|i| i.raw.dropped_files.clone()) {
+        if !mira {
+            self.teclado(ui, resp.id, &mut imagen);
+            // Dejar el lápiz quieto sobre la pantalla no pide el menú.
+            if !(resp.long_touched() && matches!(self.modo, Modo::Lapiz(_) | Modo::Goma | Modo::Laser)) {
+                self.menu_contexto(&resp);
+            }
+        }
+        for f in ctx.input(|i| i.raw.dropped_files.clone()).into_iter().filter(|_| !mira) {
             let c = self.cam().de(ctx.input(|i| i.pointer.latest_pos()).unwrap_or(self.libre.center()));
-            self.importa(&ctx, f.path(), c);
+            crate::sistema::suelta(&ctx, &self.cola, crate::sistema::Para::Importar(c), f);
         }
         self.mide(&ctx, t.dark);
         if let Some(id) = self.baja_cruz.take()
@@ -1541,8 +1837,10 @@ impl Pizarra {
         self.pinta(ui, &t);
         self.edita_mate(ui);
         self.edita_texto(ui, &t);
+        self.pinta_gente(&ui.painter().with_clip_rect(self.vista), &t);
         self.barras(ui, &t);
         self.titulo(ui, &t);
+        self.preguntas(&ctx, &t);
         self.autoguarda(ahora, false);
         if self.sucio {
             ctx.request_repaint_after(std::time::Duration::from_secs(3));
@@ -1559,7 +1857,7 @@ impl Pizarra {
         let r = self.item(id).map_or(Rect::ZERO, Item::rect);
         let g = self.agrega(Rect::from_min_size(r.right_top() + vec2(30.0, 0.0), vec2(420.0, 290.0)), Cosa::Grafica { fig: f });
         self.sel = vec![g];
-        self.ajustes.panel = true;
+        self.pon_panel(true);
     }
     /// Pone una hoja o un gráfico nuevo en el centro.
     pub fn nuevo_grande(&mut self, cosa: Cosa, tam: Vec2) -> u64 {
@@ -1577,8 +1875,28 @@ impl Pizarra {
         Libro::default()
     }
 }
+/// Color del papel subrayado.
+pub(crate) fn tinte(c: crate::modelo::Rgb3) -> Color32 {
+    Color32::WHITE.lerp_to_gamma(sobre(c, Color32::WHITE), 0.62)
+}
+/// Subrayado del texto de una página que ocupa `r` en la pantalla.
+fn pinta_marcas(p: &Painter, r: Rect, marcas: &[([f32; 4], crate::modelo::Rgb3)], pagina: Option<egui::TextureId>) {
+    for (m, c) in marcas {
+        let q = Rect::from_min_max(r.min + vec2(m[0], m[1]) * r.size(), r.min + vec2(m[2], m[3]) * r.size());
+        match pagina {
+            // La propia página teñida: el papel coge el color y la letra sigue negra, como con tinta de verdad.
+            Some(t) => {
+                let uv = Rect::from_min_max(pos2(m[0], m[1]), pos2(m[2], m[3]));
+                p.add(egui::epaint::RectShape::filled(q, q.height() * 0.14, tinte(*c)).with_texture(t, uv));
+            }
+            None => {
+                p.rect_filled(q, q.height() * 0.14, tiza::de_marcador(sobre(*c, Color32::WHITE), true));
+            }
+        }
+    }
+}
 fn con_asas(i: &Item) -> bool {
-    !matches!(i.cosa, Cosa::Trazo { .. } | Cosa::Nodo(_) | Cosa::Conector { .. } | Cosa::Pagina { .. })
+    !matches!(i.cosa, Cosa::Trazo { .. } | Cosa::Nodo(_) | Cosa::Conector { .. } | Cosa::Pagina { .. } | Cosa::Marco { .. })
 }
 fn etiqueta(p: &Painter, c: Pos2, s: &str, t: &Tokens) {
     let g = p.layout_no_wrap(s.into(), theme::medium(12.0), t.text);

@@ -38,7 +38,23 @@ fn main() {
     for l in &v {
         let m = mods(l);
         if l.get("do").is_some() {
-            println!("{}", match h.state_mut().orden(l) { Ok(v) => v.to_string(), Err(e) => format!("ERROR {e}") });
+            // `de` y `cual`: el enlace que ha dejado otra captura en un archivo.
+            let mut l = l.clone();
+            if let Some(p) = l.get("de").and_then(|v| v.as_str()).map(str::to_string).filter(|_| l["do"] == "entra") {
+                let s = loop {
+                    if let Ok(s) = std::fs::read_to_string(&p) && !s.is_empty() {
+                        break s;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                };
+                let j: serde_json::Value = serde_json::from_str(&s).expect("enlaces");
+                l["enlace"] = j[l["cual"].as_str().unwrap_or("editar")].clone();
+            }
+            let r = h.state_mut().orden(&l);
+            if let (Ok(v), Some(p)) = (&r, l.get("a").and_then(|v| v.as_str())) {
+                std::fs::write(p, v.to_string()).expect("escribe");
+            }
+            println!("{}", match r { Ok(v) => v.to_string(), Err(e) => format!("ERROR {e}") });
             h.run_steps(3);
         } else if let Some(p) = l.get("shot").and_then(|v| v.as_str()) {
             h.run_steps(4);

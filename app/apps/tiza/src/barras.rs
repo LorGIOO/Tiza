@@ -2,6 +2,7 @@
 use crate::exporta::Que;
 use crate::fondo;
 use crate::iconos::{FORMAS, icono};
+use crate::importa::Luego;
 use crate::instrumentos::{Compas, Regla};
 use crate::kit;
 use crate::mates::l;
@@ -10,7 +11,6 @@ use crate::nodos::{CLASES, Clase};
 use crate::pizarra::{Edicion, Modo, Pizarra};
 use crate::theme::{self, Tokens};
 use egui::{Align, Align2, Color32, CursorIcon, Id, Key, Layout, Order, Popup, PopupCloseBehavior, Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
-use strix_plot::fig::Fig;
 
 /// Alto de la barra de la ventana.
 pub(crate) const ALTO: f32 = 40.0;
@@ -42,6 +42,20 @@ fn entrada(ui: &mut Ui, ic: &str, s: &str, atajo: &str) -> bool {
     }
     false
 }
+/// Línea de menú que abre otro.
+fn entrada_menu(ui: &mut Ui, ic: &str, s: &str) -> Response {
+    let t = Tokens::get(ui.ctx());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), 28.0), Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(r, 6.0, t.hover);
+    }
+    icono(ui.painter(), Rect::from_center_size(r.left_center() + vec2(15.0, 0.0), Vec2::splat(16.0)), ic, t.icon);
+    ui.painter().text(r.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, s, theme::regular(13.0), t.text);
+    icono(ui.painter(), Rect::from_center_size(r.right_center() - vec2(12.0, 0.0), Vec2::splat(14.0)), "derecha", t.text_dim);
+    let n = s.to_string();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &n));
+    resp
+}
 fn raya(ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 7.0), Sense::hover());
@@ -64,7 +78,18 @@ const CUERPOS: [&str; 16] = ["8", "10", "12", "14", "16", "18", "20", "24", "28"
 
 impl Pizarra {
     pub fn panel_visible(&self) -> bool {
-        self.ajustes.panel && self.hoja.is_none()
+        self.panel_abierto() && self.hoja.is_none() && !self.solo_mira()
+    }
+    /// En una pantalla estrecha el panel taparía casi todo: allí empieza cerrado y va por su cuenta.
+    pub fn estrecha(&self) -> bool {
+        self.vista.width() < 760.0
+    }
+    pub fn panel_abierto(&self) -> bool {
+        if self.estrecha() { self.panel_estrecho } else { self.ajustes.panel }
+    }
+    /// Lo que la propia app abre al poner algo no cuenta en pantallas estrechas.
+    pub fn pon_panel(&mut self, si: bool) {
+        if self.estrecha() { self.panel_estrecho = si } else { self.ajustes.panel = si }
     }
 
     // ------------------------------------------------------------ barra de la ventana
@@ -86,7 +111,9 @@ impl Pizarra {
         // A la derecha, los botones de la ventana y los que valen para todo.
         let mut der = ui.new_child(UiBuilder::new().max_rect(r).layout(Layout::right_to_left(Align::Center)).id_salt("derecha"));
         der.spacing_mut().item_spacing.x = 0.0;
-        for (k, ic) in [(0, "cerrar"), (1, if maxi { "restaura" } else { "maximiza" }), (2, "minimiza")] {
+        let propios = [(0, "cerrar"), (1, if maxi { "restaura" } else { "maximiza" }), (2, "minimiza")];
+        // En el navegador y en el móvil la ventana no es de la app.
+        for (k, ic) in propios.into_iter().filter(|_| crate::sistema::VENTANA) {
             let (q, resp) = der.allocate_exact_size(vec2(44.0, ALTO - 1.0), Sense::click());
             if resp.hovered() {
                 der.painter().rect_filled(q, 0.0, if k == 0 { Color32::from_rgb(196, 58, 48) } else { t.hover });
@@ -106,22 +133,24 @@ impl Pizarra {
         }
         der.add_space(8.0);
         der.spacing_mut().item_spacing.x = 2.0;
-        if self.hoja.is_none() {
-            if kit::boton(&mut der, "ajustes", l("Panel de propiedades", "Properties panel"), self.ajustes.panel, 28.0).clicked() {
-                self.ajustes.panel = !self.ajustes.panel;
+        self.boton_sesion(&mut der, t);
+        let mira = self.solo_mira();
+        if self.hoja.is_none() && !mira {
+            if kit::boton(&mut der, "ajustes", &self.con_atajo(l("Panel de propiedades", "Properties panel"), "panel"), self.panel_abierto(), 28.0).clicked() {
+                self.pon_panel(!self.panel_abierto());
             }
-            if kit::boton(&mut der, "unidades", l("Unidades y conversiones  (Ctrl+U)", "Units and conversions  (Ctrl+U)"), self.unidades.abierta, 28.0).clicked() {
+            if kit::boton(&mut der, "unidades", &self.con_atajo(l("Unidades y conversiones", "Units and conversions"), "unidades"), self.unidades.abierta, 28.0).clicked() {
                 self.unidades.abierta = !self.unidades.abierta;
             }
-            for (rehace, ic, s) in [(true, "rehacer", l("Rehacer  (Ctrl+Y)", "Redo  (Ctrl+Y)")), (false, "deshacer", l("Deshacer  (Ctrl+Z)", "Undo  (Ctrl+Z)"))] {
-                if der.add_enabled_ui(self.puede(rehace), |ui| kit::boton(ui, ic, s, false, 28.0)).inner.clicked() {
+            for (rehace, ic, s) in [(true, "rehacer", self.con_atajo(l("Rehacer", "Redo"), "rehace")), (false, "deshacer", self.con_atajo(l("Deshacer", "Undo"), "deshace"))] {
+                if der.add_enabled_ui(self.puede(rehace), |ui| kit::boton(ui, ic, &s, false, 28.0)).inner.clicked() {
                     self.cierra_edicion();
                     self.deshace(rehace);
                 }
             }
         }
         let tope = der.min_rect().min.x - 40.0;
-        let q = Rect::from_min_max(r.min, pos2(tope.max(r.min.x + 200.0), r.max.y));
+        let q = Rect::from_min_max(r.min, pos2((tope + if self.estrecha() { 34.0 } else { 0.0 }).max(r.min.x + 110.0), r.max.y));
         let mut izq = ui.new_child(UiBuilder::new().max_rect(q).layout(Layout::left_to_right(Align::Center)).id_salt("izquierda"));
         izq.set_clip_rect(q);
         izq.spacing_mut().item_spacing.x = 2.0;
@@ -138,7 +167,7 @@ impl Pizarra {
                     self.pestana(ui, k, t);
                 }
             }
-            if self.hoja.is_none() && kit::boton(ui, "mas", l("Capa nueva  (Ctrl+T)", "New layer  (Ctrl+T)"), false, 26.0).clicked() {
+            if self.hoja.is_none() && !mira && kit::boton(ui, "mas", &self.con_atajo(l("Capa nueva", "New layer"), "capa"), false, 26.0).clicked() {
                 self.nueva_capa();
             }
         });
@@ -186,10 +215,14 @@ impl Pizarra {
         }
         ui.painter().galley(r.center() - g.size() / 2.0, g, color);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, activa, &nombre));
-        if resp.double_clicked() {
+        if resp.double_clicked() && !self.solo_mira() {
             self.renombra = Some((k, nombre, true));
         } else if resp.clicked() && !doc && self.hoja.is_none() {
+            self.suelta_vista();
             self.cambia_capa(k);
+        }
+        if self.solo_mira() {
+            return;
         }
         if doc {
             resp.on_hover_text(l("Doble clic para cambiar el nombre", "Double-click to rename"));
@@ -253,37 +286,52 @@ impl Pizarra {
     }
     fn menu_principal(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        if entrada(ui, "nota", l("Pizarra nueva", "New whiteboard"), "") && self.suelta_actual(&ctx) {
-            self.vacia();
+        let mira = self.solo_mira();
+        // En la pizarra de otro no se abre nada: sustituiría la de todos.
+        let suya = self.invitado();
+        if !suya && entrada(ui, "nota", l("Pizarra nueva", "New whiteboard"), "") {
+            self.antes_de(&ctx, Luego::Nueva);
         }
-        if entrada(ui, "abrir", l("Abrir…", "Open…"), "Ctrl+O") && self.suelta_actual(&ctx) {
-            self.abre(&ctx);
+        if !suya && entrada(ui, "abrir", l("Abrir…", "Open…"), &self.atajo("abre")) {
+            self.antes_de(&ctx, Luego::Abre);
         }
-        let rec: Vec<_> = self.ajustes.recientes.iter().filter(|p| self.ruta.as_ref() != Some(p)).take(4).cloned().collect();
+        let rec: Vec<_> = self.ajustes.recientes.iter().filter(|p| !suya && self.ruta.as_ref() != Some(p)).take(4).cloned().collect();
         for p in rec {
             let n: String = p.file_stem().map(|s| s.to_string_lossy().chars().take(30).collect()).unwrap_or_default();
-            if entrada(ui, "", &n, "") && self.suelta_actual(&ctx) {
-                self.abre_ruta(&ctx, p);
+            if entrada(ui, "", &n, "") {
+                self.antes_de(&ctx, Luego::Ruta(p));
             }
         }
-        if entrada(ui, "guardar", l("Guardar", "Save"), "Ctrl+S") {
+        if entrada(ui, "guardar", l("Guardar", "Save"), &self.atajo("guarda")) {
             self.guarda(&ctx, false);
         }
-        if entrada(ui, "", l("Guardar como…", "Save as…"), l("Ctrl+Mayús+S", "Ctrl+Shift+S")) {
+        if entrada(ui, "", l("Guardar como…", "Save as…"), &self.atajo("guarda_como")) {
             self.guarda(&ctx, true);
         }
         raya(ui);
-        if entrada(ui, "pdf", l("Importar PDF o imagen…", "Import PDF or image…"), "") {
+        if !mira && entrada(ui, "clip", l("Importar PDF, imagen o datos…", "Import PDF, image or data…"), &self.atajo("importa")) {
             self.elige_archivo(&ctx);
         }
-        if entrada(ui, "exportar", l("Guardar todas las capas en PDF…", "Save every layer as PDF…"), "") {
-            self.exporta(&ctx, "pdf", Que::Todo, true);
+        if !mira && entrada(ui, "documento", l("Adjuntar un documento…", "Attach a document…"), "") {
+            self.elige_documento(&ctx);
         }
-        for (s, e) in [(l("Guardar esta capa en PDF…", "Save this layer as PDF…"), "pdf"), (l("Guardar esta capa en SVG…", "Save this layer as SVG…"), "svg"), (l("Guardar esta capa en PNG…", "Save this layer as PNG…"), "png")] {
-            if entrada(ui, "", s, "") {
-                self.exporta(&ctx, e, Que::Capa, true);
+        let b = entrada_menu(ui, "exportar", l("Exportar", "Export"));
+        Popup::menu(&b).align(egui::RectAlign::RIGHT_START).show(|ui| {
+            ui.set_width(270.0);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            let hay = self.items().iter().any(|i| matches!(i.cosa, Cosa::Marco { .. }));
+            for (s, e, q, si) in [
+                (l("Todas las capas en PDF…", "Every layer as PDF…"), "pdf", Que::Todo, true),
+                (l("Los marcos en PDF, uno por página…", "Frames as PDF, one per page…"), "pdf", Que::Marcos, hay),
+                (l("Esta capa en PDF…", "This layer as PDF…"), "pdf", Que::Capa, true),
+                (l("Esta capa en SVG…", "This layer as SVG…"), "svg", Que::Capa, true),
+                (l("Esta capa en PNG…", "This layer as PNG…"), "png", Que::Capa, true),
+            ] {
+                if si && entrada(ui, "", s, "") {
+                    self.exporta(&ctx, e, q, true);
+                }
             }
-        }
+        });
         raya(ui);
         ui.add_space(3.0);
         ui.horizontal(|ui| {
@@ -291,44 +339,50 @@ impl Pizarra {
             kit::opciones(ui, &mut self.ajustes.oscuro, &[(true, l("Oscuro", "Dark")), (false, l("Claro", "Light"))]);
         });
         ui.add_space(4.0);
-        kit::opciones(ui, &mut self.ajustes.ingles, &[(false, "Español"), (true, "English")]);
+        if kit::opciones(ui, &mut self.ajustes.ingles, &[(false, "Español"), (true, "English")]) && self.ajustes.coma == 0 && self.ajustes.miles > 1 {
+            self.ajustes.miles = if self.ajustes.ingles { 3 } else { 2 };
+        }
         ui.add_space(4.0);
+        // El mismo signo no puede separar a la vez los decimales y los miles.
+        let a = &mut self.ajustes;
+        let mut coma = if a.coma == 0 { !a.ingles } else { a.coma == 1 };
+        kit::rotulo(ui, l("Decimales", "Decimal separator"));
+        if kit::opciones(ui, &mut coma, &[(true, "3,14"), (false, "3.14")]) {
+            a.coma = if coma { 1 } else { 2 };
+            a.miles = match a.miles { 2 | 3 => if coma { 2 } else { 3 }, k => k };
+        }
+        kit::rotulo(ui, l("Miles", "Thousands separator"));
+        kit::opciones(ui, &mut a.miles, &[(0, "1234567"), (1, "1 234 567"), if coma { (2, "1.234.567") } else { (3, "1,234,567") }]);
+        ui.add_space(6.0);
         kit::fila(ui, l("Alinear con los demás al mover", "Snap to other items"), |ui| kit::interruptor(ui, &mut self.ajustes.encaja, "encaja"));
         kit::fila(ui, l("Vista previa al escribir LaTeX", "Preview while typing LaTeX"), |ui| kit::interruptor(ui, &mut self.ajustes.previa, "previa"));
+        if self.ajustes.con_lapiz {
+            kit::fila(ui, l("Dibujar también con el dedo", "Draw with a finger too"), |ui| kit::interruptor(ui, &mut self.ajustes.dedo, "dedo"));
+        }
         kit::fila(ui, l("Escribir las fórmulas montadas", "Type formulas laid out"), |ui| kit::interruptor(ui, &mut self.ajustes.visual, "visual"));
-        if entrada(ui, "info", l("Atajos de teclado", "Keyboard shortcuts"), "F1") {
+        if entrada(ui, "info", l("Atajos de teclado…", "Keyboard shortcuts…"), &self.atajo("ayuda")) {
             self.ayuda = true;
         }
-    }
-    /// Antes de cambiar de pizarra: ofrece guardar lo que no lo está. `false` si se cancela.
-    fn suelta_actual(&mut self, ctx: &egui::Context) -> bool {
-        self.cierra_edicion();
-        let vacia = self.capas.iter().all(|c| c.items.is_empty());
-        if vacia || self.ruta.is_some() && !self.sucio {
-            return true;
-        }
-        let r = rfd::MessageDialog::new()
-            .set_title("Tiza")
-            .set_description(format!("{} «{}»?", l("¿Guardar los cambios de", "Save the changes to"), self.nombre))
-            .set_buttons(rfd::MessageButtons::YesNoCancel)
-            .show();
-        match r {
-            rfd::MessageDialogResult::Yes => self.guarda(ctx, false),
-            rfd::MessageDialogResult::No => true,
-            _ => false,
+        if entrada(ui, "", l("Créditos y licencias…", "Credits and licences…"), "") {
+            ctx.open_url(egui::OpenUrl::new_tab("https://github.com/LorGIOO/Tiza/blob/main/CREDITOS.txt"));
         }
     }
-
     // ------------------------------------------------------------ herramientas
     pub fn barras(&mut self, ui: &mut Ui, t: &Tokens) {
         let ctx = ui.ctx().clone();
-        let zona = Rect::from_min_max(self.vista.min, pos2(self.vista.max.x - if self.panel_visible() { PANEL + 14.0 } else { 0.0 }, self.vista.max.y));
+        let zona = Rect::from_min_max(self.vista.min, pos2(self.vista.max.x - if self.panel_visible() && !self.estrecha() { PANEL + 14.0 } else { 0.0 }, self.vista.max.y));
         egui::Area::new(Id::unique("herramientas")).order(Order::Middle).pivot(Align2::CENTER_BOTTOM).fixed_pos(zona.center_bottom() - vec2(0.0, 12.0)).constrain_to(self.vista).show(&ctx, |ui| {
             kit::marco(t).inner_margin(4).show(ui, |ui| {
-                ui.horizontal(|ui| {
+                let mut barra = |ui: &mut Ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
-                    self.herramientas(ui, t);
-                })
+                    if self.solo_mira() { self.menu_mira(ui) } else { self.herramientas(ui, t) }
+                };
+                // Si no cabe entera, se desliza con el dedo.
+                if zona.width() < 690.0 {
+                    egui::ScrollArea::horizontal().max_width(zona.width() - 26.0).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(barra));
+                } else {
+                    ui.horizontal(&mut barra);
+                }
             })
         });
         // Aumento.
@@ -340,24 +394,24 @@ impl Pizarra {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     let c = self.libre.center();
-                    if kit::boton(ui, "menos", l("Alejar  (Ctrl+−)", "Zoom out  (Ctrl+−)"), false, 26.0).clicked() {
+                    if kit::boton(ui, "menos", &self.con_atajo(l("Alejar", "Zoom out"), "aleja"), false, 26.0).clicked() {
                         self.acerca(1.0 / 1.2, c);
                     }
                     let z = format!("{:.0} %", self.capa().zoom * 100.0);
-                    if kit::texto(ui, &z, false, 50.0).on_hover_text(l("Tamaño real  (Ctrl+0)", "Actual size  (Ctrl+0)")).clicked() {
+                    if kit::texto(ui, &z, false, 50.0).on_hover_text(&self.con_atajo(l("Tamaño real", "Actual size"), "real")).clicked() {
                         self.acerca(1.0 / self.capa().zoom, c);
                     }
-                    if kit::boton(ui, "mas", l("Acercar  (Ctrl++)", "Zoom in  (Ctrl++)"), false, 26.0).clicked() {
+                    if kit::boton(ui, "mas", &self.con_atajo(l("Acercar", "Zoom in"), "acerca"), false, 26.0).clicked() {
                         self.acerca(1.2, c);
                     }
-                    if kit::boton(ui, "encuadrar", l("Ver todo", "Fit everything"), false, 26.0).clicked() {
+                    if kit::boton(ui, "encuadrar", &self.con_atajo(l("Ver todo", "Fit everything"), "encuadra"), false, 26.0).clicked() {
                         self.encuadra();
                     }
                 });
             });
         });
         if self.panel_visible() {
-            let r = Rect::from_min_max(pos2(self.vista.max.x - PANEL - 12.0, self.vista.min.y + 12.0), self.vista.max - vec2(12.0, 12.0));
+            let r = Rect::from_min_max(pos2(self.vista.max.x - PANEL - 12.0, self.vista.min.y + 12.0), self.vista.max - vec2(12.0, if self.estrecha() { 74.0 } else { 12.0 }));
             egui::Area::new(Id::unique("propiedades")).order(Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                 kit::marco(t).inner_margin(12).show(ui, |ui| {
                     ui.set_width(PANEL - 26.0);
@@ -384,7 +438,11 @@ impl Pizarra {
             None => {}
         }
         self.muestra_ayuda(&ctx, t);
-        // Avisos.
+        self.avisa(ui, t);
+    }
+    /// Mensaje breve al pie de la ventana.
+    pub fn avisa(&mut self, ui: &Ui, t: &Tokens) {
+        let (ctx, zona) = (ui.ctx().clone(), self.vista);
         let ahora = ctx.input(|i| i.time);
         if let Some((s, hasta)) = &mut self.aviso {
             if *hasta == f64::MAX {
@@ -400,7 +458,7 @@ impl Pizarra {
             }
         }
     }
-    fn elige(&mut self, m: Modo) {
+    pub fn elige(&mut self, m: Modo) {
         self.cierra_edicion();
         self.cruz = None;
         self.modo = if self.modo == m { Modo::Elige } else { m };
@@ -410,20 +468,61 @@ impl Pizarra {
     }
     fn herramientas(&mut self, ui: &mut Ui, t: &Tokens) {
         let ctx = ui.ctx().clone();
-        for (m, ic, s) in [(Modo::Elige, "elige", l("Seleccionar y escribir  (Esc)", "Select and type  (Esc)")), (Modo::Mano, "mano", l("Mover la vista  (Espacio)", "Pan  (Space)"))] {
-            if kit::boton(ui, ic, s, self.modo == m, LADO).clicked() {
-                self.modo = Modo::Mano;
-                self.elige(if m == Modo::Mano { Modo::Elige } else { m });
-                self.modo = m;
-            }
+        // El selector y, en su flecha, las demás formas de elegir y ordenar.
+        let mio = |m: Modo| match m {
+            Modo::Mano => Some(("mano", "mano", l("Mover la vista", "Pan"))),
+            Modo::Lazo => Some(("lazo", "lazo", l("Seleccionar rodeando", "Lasso select"))),
+            Modo::Marco => Some(("marco", "marco", l("Marco", "Frame"))),
+            Modo::Elige => Some(("elige", "elige", l("Seleccionar y escribir", "Select and type"))),
+            _ => None,
+        };
+        let (ic, id, s) = mio(self.modo).unwrap_or(("elige", "elige", l("Seleccionar y escribir", "Select and type")));
+        if kit::boton(ui, ic, &self.con_atajo(s, id), mio(self.modo).is_some(), LADO).clicked() {
+            self.elige(Modo::Elige);
+            self.modo = Modo::Elige;
         }
+        let (r, b) = ui.allocate_exact_size(vec2(15.0, LADO), Sense::click());
+        if b.hovered() {
+            ui.painter().rect_filled(r, 5.0, t.hover);
+        }
+        icono(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(13.0)), "baja", t.icon);
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, l("Más formas de elegir", "More selection tools")));
+        menu(&b, 262.0, |ui| {
+            for m in [Modo::Elige, Modo::Mano, Modo::Lazo, Modo::Marco] {
+                if let Some((ic, id, s)) = mio(m)
+                    && entrada(ui, ic, s, &self.atajo(id))
+                {
+                    self.modo = if m == Modo::Elige { Modo::Mano } else { Modo::Elige };
+                    self.accion(&ctx, id);
+                }
+            }
+            raya(ui);
+            if entrada(ui, "", l("Seleccionar todo", "Select all"), &self.atajo("todo")) {
+                self.accion(&ctx, "todo");
+            }
+            let hay = self.sel.len() > 1;
+            ui.add_enabled_ui(!self.sel.is_empty(), |ui| {
+                if entrada(ui, "marco", l("Meter en un marco", "Wrap in a frame"), &self.atajo("enmarca")) {
+                    self.enmarca();
+                }
+            });
+            ui.add_enabled_ui(hay, |ui| {
+                if entrada(ui, "cuadricula", l("Ordenar en cuadrícula", "Tidy up in a grid"), &self.atajo("cuadricula")) {
+                    self.cuadricula();
+                }
+            });
+            if hay {
+                raya(ui);
+                self.panel_alinear(ui);
+            }
+        });
         separa(ui);
         let mut quita = None;
         for k in 0..self.ajustes.lapices.len() {
-            let (ti, c, w) = self.ajustes.lapices[k];
+            let (ti, c, _) = self.ajustes.lapices[k];
             let act = self.modo == Modo::Lapiz(k);
             let resp = pluma(ui, ti, c, act, t);
-            let resp = resp.on_hover_text(nombre_tinta(ti));
+            let resp = resp.on_hover_text(if k < 5 { self.con_atajo(nombre_tinta(ti), ["lapiz1", "lapiz2", "lapiz3", "lapiz4", "lapiz5"][k]) } else { nombre_tinta(ti).to_string() });
             if resp.clicked() && !act {
                 self.elige(Modo::Lapiz(k));
             }
@@ -434,9 +533,14 @@ impl Pizarra {
                 kit::opciones(ui, &mut n.0, &[(Tinta::Pluma, l("Pluma", "Pen")), (Tinta::Marcador, l("Marcador", "Marker")), (Tinta::Tiza, l("Tiza", "Chalk")), (Tinta::Flecha, l("Flecha", "Arrow"))]);
                 ui.add_space(6.0);
                 kit::fila(ui, l("Grosor", "Width"), |ui| {
-                    ui.label(crate::numero(f64::from(w)));
-                    kit::desliza(ui, &mut n.2, 0.5..=60.0, 100.0);
+                    kit::grosor(ui, &mut n.2, 0.2, 80.0);
                 });
+                if n.0 == Tinta::Marcador {
+                    kit::rotulo(ui, l("Cómo marca", "How it marks"));
+                    kit::opciones(ui, &mut self.ajustes.subraya, &[(0, l("Texto", "Text")), (1, l("Recto", "Straight")), (2, l("Libre", "Freehand"))]);
+                    ui.add_space(6.0);
+                }
+                let n = &mut self.ajustes.lapices[k];
                 if let Some(Some(c)) = kit::selector(ui, Some(c), false, true) {
                     n.1 = c;
                 }
@@ -454,7 +558,7 @@ impl Pizarra {
             self.ajustes.lapices.remove(k);
             self.modo = Modo::Elige;
         }
-        let b = kit::boton(ui, "goma", l("Goma: otro clic para ajustarla", "Eraser: click again to adjust"), self.modo == Modo::Goma, LADO);
+        let b = kit::boton(ui, "goma", &self.con_atajo(l("Goma: otro clic para ajustarla", "Eraser: click again to adjust"), "goma"), self.modo == Modo::Goma, LADO);
         let ya = self.modo == Modo::Goma;
         if b.clicked() && !ya {
             self.elige(Modo::Goma);
@@ -465,16 +569,14 @@ impl Pizarra {
             ui.add_space(6.0);
             kit::fila(ui, l("Tamaño", "Size"), |ui| kit::desliza(ui, &mut self.ajustes.goma, 3.0..=60.0, 120.0));
         });
-        for (m, ic, s) in [(Modo::Lazo, "lazo", l("Seleccionar rodeando", "Lasso select")), (Modo::Laser, "laser", l("Puntero láser", "Laser pointer"))] {
-            if kit::boton(ui, ic, s, self.modo == m, LADO).clicked() {
-                self.elige(m);
-            }
+        if kit::boton(ui, "laser", &self.con_atajo(l("Puntero láser", "Laser pointer"), "laser"), self.modo == Modo::Laser, LADO).clicked() {
+            self.elige(Modo::Laser);
         }
         let b = kit::boton(ui, "compas", l("Regla y compás", "Ruler and compass"), self.regla.is_some() || self.compas.is_some(), LADO);
         menu(&b, 220.0, |ui| self.menu_instrumentos(ui, t));
         separa(ui);
-        for (m, ic, s) in [(Modo::Mate, "mate", l("Fórmula", "Formula")), (Modo::Texto, "texto", l("Texto  (\")", "Text  (\")")), (Modo::Nota, "nota", l("Nota", "Sticky note"))] {
-            if kit::boton(ui, ic, s, self.modo == m, LADO).clicked() {
+        for (m, ic, s) in [(Modo::Mate, "mate", l("Fórmula", "Formula")), (Modo::Texto, "texto", l("Texto", "Text")), (Modo::Nota, "nota", l("Nota", "Sticky note"))] {
+            if kit::boton(ui, ic, &self.con_atajo(s, ic), self.modo == m, LADO).clicked() {
                 self.elige(m);
             }
         }
@@ -495,7 +597,7 @@ impl Pizarra {
                 }
             });
         });
-        let b = kit::boton(ui, "conecta", l("Conector", "Connector"), self.modo == Modo::Conecta, LADO);
+        let b = kit::boton(ui, "conecta", &self.con_atajo(l("Conector", "Connector"), "conecta"), self.modo == Modo::Conecta, LADO);
         if b.clicked() {
             self.elige(Modo::Conecta);
         }
@@ -516,16 +618,24 @@ impl Pizarra {
                 }
             }
         });
-        if kit::boton(ui, "hoja", l("Hoja de cálculo", "Spreadsheet"), false, LADO).clicked() {
-            self.nuevo_grande(Cosa::Hoja { libro: Self::libro_vacio() }, vec2(420.0, 240.0));
+        if kit::boton(ui, "hoja", &self.con_atajo(l("Hoja de cálculo", "Spreadsheet"), "hoja"), false, LADO).clicked() {
+            self.nueva_hoja();
         }
-        if kit::boton(ui, "grafica", l("Gráfico", "Plot"), false, LADO).clicked() {
-            self.nuevo_grande(Cosa::Grafica { fig: Fig { capas: vec![], ..Fig::default() } }, vec2(460.0, 310.0));
-            self.ajustes.panel = true;
+        if kit::boton(ui, "grafica", &self.con_atajo(l("Gráfico", "Plot"), "grafica"), false, LADO).clicked() {
+            self.nuevo_grafico();
         }
-        if kit::boton(ui, "imagen", l("Importar PDF o imagen", "Import PDF or image"), false, LADO).clicked() {
-            self.elige_archivo(&ctx);
-        }
+        let b = kit::boton(ui, "clip", l("Archivos", "Files"), false, LADO);
+        menu(&b, 300.0, |ui| {
+            ui.spacing_mut().item_spacing.y = 5.0;
+            if crate::marcos::ficha(ui, "pdf", l("Importar y ver", "Import and show"), l("PDF, imágenes, Excel, CSV, TXT o .db", "PDF, images, Excel, CSV, TXT or .db"), false).clicked() {
+                self.elige_archivo(&ctx);
+                ui.close();
+            }
+            if crate::marcos::ficha(ui, "documento", l("Adjuntar como tarjeta", "Attach as a card"), l("Cualquier archivo, sin enseñar su contenido", "Any file, without showing its content"), false).clicked() {
+                self.elige_documento(&ctx);
+                ui.close();
+            }
+        });
     }
     fn menu_instrumentos(&mut self, ui: &mut Ui, t: &Tokens) {
         let c = self.cam().de(self.libre.center());
@@ -565,6 +675,7 @@ impl Pizarra {
             {
                 ed.orden(ui.ctx(), Self::id_formula(id), &o);
             }
+            self.panel_citar(ui);
             return;
         }
         if let Some(c) = &mut self.compas {
@@ -590,7 +701,9 @@ impl Pizarra {
         if let Some(Edicion::Texto { id, .. }) = &self.edicion {
             self.sel = vec![*id];
         }
-        if self.sel.is_empty() {
+        if self.modo == Modo::Marco {
+            self.panel_marcos(ui, t);
+        } else if self.sel.is_empty() {
             self.panel_capa(ui, t);
         } else {
             self.panel_seleccion(ui, t);
@@ -662,7 +775,7 @@ impl Pizarra {
                     let s = self.sel.clone();
                     self.borra(&s);
                 }
-                if kit::boton(ui, "duplicar", l("Duplicar  (Ctrl+D)", "Duplicate  (Ctrl+D)"), false, 26.0).clicked() {
+                if kit::boton(ui, "duplicar", &self.con_atajo(l("Duplicar", "Duplicate"), "duplica"), false, 26.0).clicked() {
                     self.copia();
                     let v = self.copiado.clone();
                     self.duplica(v, vec2(24.0, 24.0));
@@ -681,9 +794,12 @@ impl Pizarra {
         if self.sel.is_empty() {
             return;
         }
+        self.panel_alinear(ui);
         if self.sel.iter().any(|i| self.rico(*i).is_some()) {
             self.panel_texto(ui, t);
         }
+        self.panel_citar(ui);
+        let mismo = i.clone();
         match i.cosa {
             Cosa::Trazo { tinta, color, grosor, .. } => {
                 let mut k = tinta;
@@ -716,6 +832,20 @@ impl Pizarra {
                 }
                 self.fila_tamano(ui, v(i.tam));
             }
+            Cosa::Marco { nombre, fondo } => {
+                if !varios {
+                    self.panel_marco(ui, i.id, &nombre, v(i.tam), t);
+                }
+                self.fila_color(ui, l("Relleno", "Fill"), fondo, true, |x, c| if let Cosa::Marco { fondo, .. } = &mut x.cosa { *fondo = c });
+            }
+            Cosa::Documento { nombre, peso, .. } if !varios => self.panel_documento(ui, i.id, &nombre, peso, t),
+            Cosa::Pagina { .. } if varios => {
+                kit::rotulo(ui, l("Colocar las páginas", "Arrange the pages"));
+                let n = self.sel.len();
+                if self.elige_reparto(ui, n) {
+                    self.recoloca();
+                }
+            }
             Cosa::Nota { color, .. } => {
                 kit::rotulo(ui, l("Color de la nota", "Note colour"));
                 if let Some(Some(c)) = kit::paleta(ui, Some(color), &NOTAS) {
@@ -744,6 +874,11 @@ impl Pizarra {
                     self.cambia(|x| if let Cosa::Mate(f) = &mut x.cosa { f.cuerpo = z });
                 }
                 raya(ui);
+                let mut k = f.resultado.map_or(0, |r| if r { 1 } else { 2 });
+                kit::rotulo(ui, l("Enseñar el resultado", "Show the result"));
+                if kit::opciones(ui, &mut k, &[(0, l("Con =", "With =")), (1, l("Siempre", "Always")), (2, l("Nunca", "Never"))]) {
+                    self.cambia(|x| if let Cosa::Mate(f) = &mut x.cosa { f.resultado = [None, Some(true), Some(false)][k] });
+                }
                 let mut p = f.pasos;
                 if kit::fila(ui, l("Pasos intermedios", "Intermediate steps"), |ui| kit::interruptor(ui, &mut p, "pasos")) {
                     self.empuja = Some(i.id);
@@ -753,10 +888,16 @@ impl Pizarra {
             }
             Cosa::Nodo(n) => self.panel_nodo(ui, i.id, n, t),
             Cosa::Grafica { mut fig } => {
-                let (e, h) = (self.grabados.get(&i.id).map(|g| g.1.errors.clone()).unwrap_or_default(), self.rangos());
-                let s = crate::pizarra::con_latex(&fig).sueltas(&self.calc.ambito);
-                if self.panel.muestra(ui, &mut fig, &e, &h, &s) {
-                    self.recuerda();
+                if kit::texto(ui, l("Abrir en grande", "Open full size"), true, ui.available_width()).clicked() {
+                    self.edita(i.id);
+                }
+                ui.add_space(2.0);
+                let antes = fig.clone();
+                let solo = self.panel_figura(ui, i.id, &mut fig);
+                if fig != antes {
+                    if !solo {
+                        self.recuerda();
+                    }
                     if let Some(Cosa::Grafica { fig: f }) = self.muta(i.id).map(|i| &mut i.cosa) {
                         *f = fig;
                     }
@@ -768,7 +909,7 @@ impl Pizarra {
                     self.edita(i.id);
                 }
             }
-            Cosa::Imagen { .. } | Cosa::Pagina { .. } => self.fila_tamano(ui, v(i.tam)),
+            Cosa::Imagen { .. } | Cosa::Pagina { .. } | Cosa::Documento { .. } => self.fila_tamano(ui, v(i.tam)),
             Cosa::Texto { ancho, .. } => {
                 let mut k = ancho.is_some();
                 if kit::fila(ui, l("Ancho fijo", "Fixed width"), |ui| kit::interruptor(ui, &mut k, "ancho")) {
@@ -786,9 +927,8 @@ impl Pizarra {
                 }
             }
         }
-        if varios {
-            raya(ui);
-            self.panel_varios(ui);
+        if !varios {
+            self.panel_ficha(ui, &mismo, t);
         }
         raya(ui);
         kit::fila(ui, l("Exportar", "Export"), |ui| {
@@ -801,10 +941,10 @@ impl Pizarra {
         });
     }
     /// Columnas con números de las hojas: «Hoja1!A1:A9».
-    fn rangos(&self) -> Vec<String> {
-        self.hojas().into_iter().filter_map(|(n, id)| Some(crate::hoja::columnas(self.calc.celdas.get(&id)?).into_iter().map(|r| format!("{n}!{r}")).collect::<Vec<_>>())).flatten().collect()
+    pub fn rangos(&self) -> Vec<String> {
+        self.hojas().into_iter().filter_map(|(n, id)| Some(crate::hoja::columnas(self.calc.celdas.get(&id)?).into_iter().map(|r| format!("{n}!{r}")).collect::<Vec<_>>())).flatten().chain(self.columnas_datos()).collect()
     }
-    fn cambia(&mut self, mut f: impl FnMut(&mut crate::modelo::Item)) {
+    pub fn cambia(&mut self, mut f: impl FnMut(&mut crate::modelo::Item)) {
         self.recuerda();
         for id in self.sel.clone() {
             if let Some(i) = self.muta(id) {
@@ -812,7 +952,7 @@ impl Pizarra {
             }
         }
     }
-    fn ordena(&mut self, delante: bool) {
+    pub fn ordena(&mut self, delante: bool) {
         self.recuerda();
         let s = self.sel.clone();
         let c = self.capa_mut();
@@ -827,10 +967,7 @@ impl Pizarra {
     }
     fn fila_grosor(&mut self, ui: &mut Ui, g: f32, f: impl Fn(&mut crate::modelo::Item, f32)) {
         let mut g = g;
-        let ch = kit::fila(ui, l("Grosor", "Width"), |ui| {
-            ui.label(crate::numero(f64::from((g * 10.0).round() / 10.0)));
-            kit::desliza(ui, &mut g, 0.0..=40.0, 110.0).changed()
-        });
+        let ch = kit::fila(ui, l("Grosor", "Width"), |ui| kit::grosor(ui, &mut g, 0.0, 80.0));
         if ch {
             self.cambia(|x| f(x, g));
         }
@@ -854,7 +991,7 @@ impl Pizarra {
             ui.set_width(PANEL - 40.0);
             let id = ui.scope_id().with("busca");
             let mut s = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-            let e = ui.add(egui::TextEdit::singleline(&mut s).hint_text(l("Buscar tipo de letra", "Search fonts")).desired_width(f32::INFINITY));
+            let e = kit::campo(ui, "busca letra", &mut s, l("Buscar tipo de letra", "Search fonts"), false, 0.0);
             if b.clicked() {
                 s.clear();
                 e.request_focus();
@@ -1018,7 +1155,7 @@ impl Pizarra {
                 }
             });
         });
-        let e = ui.add(egui::TextEdit::singleline(&mut s).hint_text(l("Automática", "Automatic")).desired_width(96.0));
+        let e = kit::campo(ui, ("unidad", id), &mut s, l("Automática", "Automatic"), false, 112.0);
         if e.has_focus() {
             ui.data_mut(|d| d.insert_temp(k, s));
         } else if e.lost_focus() {
@@ -1036,7 +1173,7 @@ impl Pizarra {
         if n.clase.da() {
             let k = ui.scope_id().with(("nombre", id));
             let mut s = ui.data(|d| d.get_temp::<String>(k)).unwrap_or_else(|| n.nombre.clone());
-            let e = kit::fila(ui, l("Variable", "Variable"), |ui| ui.add(egui::TextEdit::singleline(&mut s).font(theme::mono(12.5)).desired_width(110.0)));
+            let e = kit::fila(ui, l("Variable", "Variable"), |ui| kit::campo(ui, ("variable", id), &mut s, "", true, 126.0));
             if e.has_focus() {
                 ui.data_mut(|d| d.insert_temp(k, s));
             } else if e.lost_focus() {
@@ -1056,15 +1193,15 @@ impl Pizarra {
                 kit::fila(ui, s, |ui| ui.add(egui::DragValue::new(x).speed(p).max_decimals(5)));
             }
             m.sana();
-            kit::fila(ui, l("Unidad", "Unit"), |ui| ui.add(egui::TextEdit::singleline(&mut m.unidad).desired_width(96.0)));
+            kit::fila(ui, l("Unidad", "Unit"), |ui| kit::campo(ui, ("unidad fija", id), &mut m.unidad, "", false, 112.0));
         }
         if n.clase == Clase::Selector {
             let mut quita = None;
             for (k, o) in m.opciones.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.add(egui::TextEdit::singleline(&mut o[0]).hint_text(l("Nombre", "Name")).desired_width(80.0));
-                    ui.add(egui::TextEdit::singleline(&mut o[1]).hint_text(l("Valor", "Value")).font(theme::mono(12.0)).desired_width(82.0));
+                    kit::campo(ui, ("opcion", id, k), &mut o[0], l("Nombre", "Name"), false, 94.0);
+                    kit::campo(ui, ("valor", id, k), &mut o[1], l("Valor", "Value"), true, 96.0);
                     if kit::boton(ui, "cerrar", "", false, 20.0).clicked() {
                         quita = Some(k);
                     }
@@ -1082,7 +1219,10 @@ impl Pizarra {
             let e = self.grabados.get(&id).map(|g| g.1.errors.clone()).unwrap_or_default();
             let h = self.rangos();
             let s = crate::pizarra::con_latex(f).sueltas(self.calc.nodos.get(&id).and_then(|r| r.ambito.as_ref()).unwrap_or(&self.calc.ambito));
-            self.panel.muestra(ui, f, &e, &h, &s);
+            self.panel.muestra(ui, id, f, &e, &h, &s);
+            if let Some(crate::grafica::Pide::Archivo) = self.panel.pide.take() {
+                self.pide_datos(ui.ctx(), id);
+            }
         }
         kit::fila(ui, l("Color de la caja", "Box colour"), |ui| {
             if let Some(c) = kit::color(ui, l("Color de la caja", "Box colour"), n.color, true, false) {
@@ -1106,58 +1246,6 @@ impl Pizarra {
             ui.label(egui::RichText::new(e).font(theme::regular(12.0)).color(crate::mates::ERROR));
         }
         let _ = t;
-    }
-    /// Alinear y repartir.
-    fn panel_varios(&mut self, ui: &mut Ui) {
-        let Some(c) = self.caja_sel() else { return };
-        kit::rotulo(ui, l("Alinear", "Align"));
-        let mut f: Option<fn(Rect, Rect) -> Vec2> = None;
-        for fila in [
-            [(l("Izquierda", "Left"), (|c: Rect, r: Rect| vec2(c.min.x - r.min.x, 0.0)) as fn(Rect, Rect) -> Vec2), (l("Centro", "Centre"), |c, r| vec2(c.center().x - r.center().x, 0.0)), (l("Derecha", "Right"), |c, r| vec2(c.max.x - r.max.x, 0.0))],
-            [(l("Arriba", "Top"), |c, r| vec2(0.0, c.min.y - r.min.y)), (l("Medio", "Middle"), |c, r| vec2(0.0, c.center().y - r.center().y)), (l("Abajo", "Bottom"), |c, r| vec2(0.0, c.max.y - r.max.y))],
-        ] {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let w = (ui.available_width() - 8.0) / 3.0;
-                for (s, g) in fila {
-                    if kit::texto(ui, s, false, w).clicked() {
-                        f = Some(g);
-                    }
-                }
-            });
-        }
-        if let Some(f) = f {
-            self.cambia(|x| {
-                let d = f(c, x.rect());
-                x.pos = [x.pos[0] + d.x, x.pos[1] + d.y];
-            });
-        }
-        let mut eje = None;
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - 8.0) / 2.0;
-            for (k, s) in [(0, l("Repartir a lo ancho", "Spread across")), (1, l("Repartir a lo alto", "Spread down"))] {
-                if kit::texto(ui, s, false, w).clicked() {
-                    eje = Some(k);
-                }
-            }
-        });
-        if let Some(e) = eje {
-            let mut v: Vec<(u64, f32, f32)> = self.items().iter().filter(|i| self.sel.contains(&i.id)).map(|i| (i.id, i.pos[e], i.tam[e])).collect();
-            if v.len() < 3 {
-                return;
-            }
-            v.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let total: f32 = v.iter().map(|x| x.2).sum();
-            let hueco = (c.size()[e] - total) / (v.len() - 1) as f32;
-            let mut p = c.min[e];
-            self.recuerda();
-            for (id, _, w) in v {
-                if let Some(i) = self.muta(id) {
-                    i.pos[e] = p;
-                }
-                p += w + hueco;
-            }
-        }
     }
     /// Menú del campo donde se escribe una fórmula.
     pub fn menu_formula(&mut self, ui: &mut Ui, id: u64, visual: &mut bool) {
@@ -1211,14 +1299,17 @@ impl Pizarra {
                     self.nuevo_texto(c);
                 }
                 raya(ui);
-                if entrada(ui, "pdf", l("Importar PDF o imagen…", "Import PDF or image…"), "") {
+                if entrada(ui, "clip", l("Importar un archivo…", "Import a file…"), &self.atajo("importa")) {
                     self.elige_archivo(&ctx);
                 }
-                if entrada(ui, "encuadrar", l("Ver todo", "Fit everything"), "") {
+                if entrada(ui, "documento", l("Adjuntar un documento…", "Attach a document…"), "") {
+                    self.elige_documento(&ctx);
+                }
+                if entrada(ui, "encuadrar", l("Ver todo", "Fit everything"), &self.atajo("encuadra")) {
                     self.encuadra();
                 }
                 if entrada(ui, "fondo", l("Cambiar el fondo", "Change background"), "") {
-                    self.ajustes.panel = true;
+                    self.pon_panel(true);
                 }
                 return;
             }
@@ -1241,57 +1332,45 @@ impl Pizarra {
                     ctx.copy_text(r.map_or_else(|| f.tex.clone(), |s| format!("{} = {}", crate::formula::sin_igual(&f.tex, s), s.tex)));
                 }
             }
-            if entrada(ui, "duplicar", l("Duplicar", "Duplicate"), "Ctrl+D") {
-                self.copia();
-                let v = self.copiado.clone();
-                self.duplica(v, vec2(24.0, 24.0));
+            if let Some(Cosa::Documento { .. }) = i.as_ref().map(|i| &i.cosa)
+                && entrada(ui, "guardar", l("Guardar una copia…", "Save a copy…"), "")
+                && let Some(id) = i.as_ref().map(|i| i.id)
+            {
+                self.saca_documento(&ctx, id);
             }
-            if entrada(ui, "delante", l("Traer al frente", "Bring to front"), "") {
+            let marco = matches!(i.as_ref().map(|i| &i.cosa), Some(Cosa::Marco { .. }));
+            for (s, e) in [(l("Exportar en PDF…", "Export as PDF…"), "pdf"), (l("Exportar en PNG…", "Export as PNG…"), "png")] {
+                if entrada(ui, if e == "pdf" { "exportar" } else { "" }, s, "") {
+                    self.exporta(&ctx, e, Que::Seleccion, true);
+                }
+            }
+            raya(ui);
+            if entrada(ui, "duplicar", l("Duplicar", "Duplicate"), &self.atajo("duplica")) {
+                self.accion(&ctx, "duplica");
+            }
+            if !marco && entrada(ui, "marco", l("Meter en un marco", "Wrap in a frame"), &self.atajo("enmarca")) {
+                self.enmarca();
+            }
+            if entrada(ui, "delante", l("Traer al frente", "Bring to front"), &self.atajo("delante")) {
                 self.ordena(true);
             }
-            if entrada(ui, "detras", l("Enviar al fondo", "Send to back"), "") {
+            if entrada(ui, "detras", l("Enviar al fondo", "Send to back"), &self.atajo("detras")) {
                 self.ordena(false);
             }
             let fijo = i.as_ref().is_some_and(|i| i.fijo);
-            if entrada(ui, if fijo { "soltar" } else { "fijar" }, if fijo { l("Soltar", "Unlock") } else { l("Fijar en su sitio", "Lock in place") }, "") {
+            if entrada(ui, if fijo { "soltar" } else { "fijar" }, if fijo { l("Soltar", "Unlock") } else { l("Fijar en su sitio", "Lock in place") }, &self.atajo("fija")) {
                 self.cambia(|x| x.fijo = !fijo);
             }
             raya(ui);
-            if entrada(ui, "borrar", l("Eliminar", "Delete"), l("Supr", "Del")) {
+            if entrada(ui, "borrar", if marco { l("Quitar el marco", "Remove the frame") } else { l("Eliminar", "Delete") }, l("Supr", "Del")) {
                 let s = self.sel.clone();
                 self.borra(&s);
             }
+            if marco && entrada(ui, "", l("Eliminar con lo que tiene dentro", "Delete with its contents"), "") {
+                let s = self.con_contenido(&self.sel);
+                self.borra(&s);
+            }
         });
-    }
-    fn muestra_ayuda(&mut self, ctx: &egui::Context, t: &Tokens) {
-        if !self.ayuda {
-            return;
-        }
-        let mut abierta = true;
-        egui::Window::new(l("Atajos de teclado", "Keyboard shortcuts")).frame(kit::marco(t).inner_margin(16)).open(&mut abierta).collapsible(false).resizable(false).pivot(Align2::CENTER_CENTER).default_pos(self.libre.center()).show(ctx, |ui| {
-            egui::Grid::new("atajos").num_columns(2).spacing(vec2(26.0, 7.0)).show(ui, |ui| {
-                for (k, s) in [
-                    (l("Clic y escribir", "Click and type"), l("Fórmula en LaTeX", "LaTeX formula")),
-                    ("\"", l("Texto", "Text")),
-                    (l("Intro", "Enter"), l("Calcula y sigue debajo", "Calculates and moves below")),
-                    (l("Mayús + Intro", "Shift + Enter"), l("Otra línea, para if, for y while", "New line, for if, for and while")),
-                    (l("Tabulador", "Tab"), l("Completa la orden o salta al hueco siguiente", "Completes the command or jumps to the next gap")),
-                    (l("Rueda", "Wheel"), l("Acerca y aleja", "Zooms")),
-                    (l("Espacio y arrastrar", "Space-drag"), l("Mueve la vista", "Pans")),
-                    (l("Mayús al dibujar", "Shift while drawing"), l("Línea recta", "Straight line")),
-                    (l("Alt y arrastrar", "Alt-drag"), l("Copia el objeto, o gira el gráfico", "Copies the item, or turns the plot")),
-                    ("Ctrl + T", l("Capa nueva", "New layer")),
-                    (l("Re Pág y Av Pág", "Page Up and Page Down"), l("Cambia de capa", "Switches layer")),
-                    ("Ctrl + U", l("Unidades", "Units")),
-                    ("Ctrl + V", l("Pega imágenes, tablas, LaTeX o texto", "Pastes images, tables, LaTeX or text")),
-                ] {
-                    ui.label(egui::RichText::new(k).font(theme::medium(12.5)));
-                    ui.label(egui::RichText::new(s).color(t.text_dim));
-                    ui.end_row();
-                }
-            });
-        });
-        self.ayuda = abierta;
     }
 }
 
@@ -1319,6 +1398,8 @@ fn nombre_cosa(c: &Cosa) -> &'static str {
         Cosa::Hoja { .. } => l("Hoja", "Sheet"),
         Cosa::Grafica { .. } => l("Gráfico", "Plot"),
         Cosa::Nodo(n) => n.clase.nombre(),
+        Cosa::Marco { .. } => l("Marco", "Frame"),
+        Cosa::Documento { .. } => l("Documento", "Document"),
     }
 }
 /// Lápiz de la barra, con su color en la punta.
@@ -1368,7 +1449,7 @@ fn formato(ui: &mut Ui, f: &mut Forma) -> bool {
     let antes = *f;
     kit::fila(ui, l("Formato", "Format"), |ui| {
         let n = |m: &(nucleo::Modo, &'static str, &'static str, &'static str)| l(m.1, m.2);
-        let v: Vec<String> = MODOS.iter().map(|m| format!("{}   {}", n(m), if crate::i18n::current().code() == "es" { m.3.to_string() } else { m.3.replace(',', ".") })).collect();
+        let v: Vec<String> = MODOS.iter().map(|m| format!("{}   {}", n(m), if crate::i18n::coma() { m.3.to_string() } else { m.3.replace(',', ".") })).collect();
         let v: Vec<&str> = v.iter().map(String::as_str).collect();
         if let Some(k) = kit::lista(ui, MODOS.get(usize::from(f.modo)).map_or("", n), 134.0, &v) {
             f.modo = k as u8;

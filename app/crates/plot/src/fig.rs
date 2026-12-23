@@ -46,9 +46,26 @@ pub enum Tipo {
     Curva3,
     Puntos3,
     Superficie3,
+    /// Término general de una sucesión.
+    Sucesion,
+    /// Solución de una ecuación diferencial por un punto.
+    Solucion,
+    /// Zona entre dos columnas.
+    Banda,
+    Velas,
+    Cascada,
+    /// Proporción de datos por debajo de cada valor.
+    Acumulada,
+    /// Cuántos puntos caen en cada casilla.
+    Histo2,
+    CalorDatos,
+    SuperficieDatos,
+    Radar,
+    Implicita3,
+    Campo3,
 }
 impl Tipo {
-    pub const TODOS: [Tipo; 29] = [
+    pub const TODOS: [Tipo; 41] = [
         Tipo::Funcion,
         Tipo::Parametrica,
         Tipo::Polar,
@@ -78,24 +95,55 @@ impl Tipo {
         Tipo::Superficie3,
         Tipo::Curva3,
         Tipo::Puntos3,
+        Tipo::Sucesion,
+        Tipo::Solucion,
+        Tipo::Banda,
+        Tipo::Velas,
+        Tipo::Cascada,
+        Tipo::Acumulada,
+        Tipo::Histo2,
+        Tipo::CalorDatos,
+        Tipo::SuperficieDatos,
+        Tipo::Radar,
+        Tipo::Implicita3,
+        Tipo::Campo3,
     ];
     /// Usa columnas de datos en vez de una expresión.
     pub fn datos(self) -> bool {
         matches!(
             self,
             Tipo::Linea | Tipo::Puntos | Tipo::Barras | Tipo::Area | Tipo::Escalon | Tipo::Histograma | Tipo::Cajas | Tipo::Burbujas | Tipo::BarrasH | Tipo::Violin | Tipo::Densidad | Tipo::Tallos | Tipo::Tarta | Tipo::Puntos3
+                | Tipo::Banda | Tipo::Velas | Tipo::Cascada | Tipo::Acumulada | Tipo::Histo2 | Tipo::CalorDatos | Tipo::SuperficieDatos | Tipo::Radar
         )
     }
     /// Le basta con una columna de datos.
     pub fn una(self) -> bool {
-        matches!(self, Tipo::Histograma | Tipo::Cajas | Tipo::Violin | Tipo::Densidad)
+        matches!(self, Tipo::Histograma | Tipo::Cajas | Tipo::Violin | Tipo::Densidad | Tipo::Acumulada)
     }
     pub fn tres(self) -> bool {
-        matches!(self, Tipo::Superficie | Tipo::Superficie3 | Tipo::Curva3 | Tipo::Puntos3)
+        matches!(self, Tipo::Superficie | Tipo::Superficie3 | Tipo::Curva3 | Tipo::Puntos3 | Tipo::SuperficieDatos | Tipo::Implicita3 | Tipo::Campo3)
     }
     /// Se dibuja sobre los ejes x e y elegidos, sin ajustarlos al resultado.
     fn plano(self) -> bool {
         matches!(self, Tipo::Superficie | Tipo::Contorno | Tipo::Calor | Tipo::Campo | Tipo::Corriente | Tipo::Pendientes | Tipo::Region | Tipo::Implicita)
+    }
+    /// Otras maneras de ver lo mismo con los datos o la expresión que ya tiene.
+    pub fn parecidos(self) -> &'static [Tipo] {
+        const FXY: &[Tipo] = &[Tipo::Superficie, Tipo::Contorno, Tipo::Calor];
+        const PQ: &[Tipo] = &[Tipo::Campo, Tipo::Corriente];
+        const FX: &[Tipo] = &[Tipo::Funcion, Tipo::Integral, Tipo::Tangente, Tipo::Sucesion];
+        const DOS: &[Tipo] = &[
+            Tipo::Linea, Tipo::Puntos, Tipo::Area, Tipo::Barras, Tipo::BarrasH, Tipo::Escalon, Tipo::Tallos, Tipo::Cascada, Tipo::Radar, Tipo::Tarta, Tipo::Histo2, Tipo::Histograma, Tipo::Densidad, Tipo::Acumulada, Tipo::Cajas, Tipo::Violin,
+        ];
+        const TRES: &[Tipo] = &[Tipo::Puntos3, Tipo::SuperficieDatos, Tipo::CalorDatos, Tipo::Burbujas];
+        match self {
+            t if FXY.contains(&t) => FXY,
+            t if PQ.contains(&t) => PQ,
+            t if FX.contains(&t) => FX,
+            t if TRES.contains(&t) => TRES,
+            t if DOS.contains(&t) => DOS,
+            _ => &[],
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -130,11 +178,42 @@ pub struct Capa {
     /// Límites de integración, abscisa de la tangente o recorrido de v.
     pub p: [f64; 2],
     pub visible: bool,
+    /// Más columnas: mínimo y cierre de unas velas.
+    pub d: String,
+    pub e: String,
+    /// Condiciones de las filas que cuentan: «Zona = Norte y Ventas > 100».
+    pub filtro: String,
+    /// Columna que reparte los datos en series, una por cada valor.
+    pub grupo: String,
+    /// Junta las filas con la misma x: 0 no, 1 suma, 2 media, 3 cuenta, 4 mínimo, 5 máximo, 6 mediana.
+    pub resumen: u8,
+    /// Fechas que cuentan como la misma: 0 ninguna, 1 el día, 2 la semana, 3 el mes, 4 el año.
+    pub cada: u8,
+    pub ordena: bool,
+    /// Media móvil de tantos valores.
+    pub suaviza: u32,
+    /// Clases de un histograma, líneas de nivel o divisiones de una malla. Con 0 se elige solo.
+    pub detalle: u32,
+    /// Se mide en el eje de la derecha.
+    pub eje2: bool,
+    /// Líneas de una superficie: 0 con ellas, 1 sin ellas, 2 sólo ellas.
+    pub malla: u8,
 }
 impl Default for Capa {
     fn default() -> Self {
-        Capa { tipo: Tipo::Funcion, a: String::new(), b: String::new(), c: String::new(), error: String::new(), nombre: String::new(), color: None, grosor: 0.55, trazo: 0, marca: 0, ajuste: false, regresion: 0, notables: false, valores: false, relleno: 0.3, p: [0.0, 1.0], visible: true }
+        Capa { tipo: Tipo::Funcion, a: String::new(), b: String::new(), c: String::new(), error: String::new(), nombre: String::new(), color: None, grosor: 0.55, trazo: 0, marca: 0, ajuste: false, regresion: 0, notables: false, valores: false, relleno: 0.3, p: [0.0, 1.0], visible: true, d: String::new(), e: String::new(), filtro: String::new(), grupo: String::new(), resumen: 0, cada: 0, ordena: false, suaviza: 0, detalle: 0, eje2: false, malla: 0 }
     }
+}
+/// Recta de referencia o rótulo que se pone a mano en un gráfico.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Apunte {
+    /// 0 rótulo en un punto, 1 recta vertical, 2 recta horizontal.
+    pub clase: u8,
+    pub x: f64,
+    pub y: f64,
+    pub texto: String,
+    pub color: Option<C>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -177,6 +256,20 @@ pub struct Fig {
     /// Color de lo que hay detrás del gráfico. Lo pone la app al dibujar.
     #[serde(skip)]
     pub detras: Option<C>,
+    /// Separación de los números de cada eje; 0 la elige sola.
+    pub paso: [f64; 3],
+    pub z: [f64; 2],
+    pub auto_z: bool,
+    /// Aumento de la vista en tres dimensiones.
+    pub zoom3: f64,
+    pub apuntes: Vec<Apunte>,
+    /// Rejilla de círculos y radios.
+    pub polar: bool,
+    /// Rótulo del eje de la derecha.
+    pub eje_d: String,
+    /// Mientras se mueve se calcula con menos detalle.
+    #[serde(skip)]
+    pub rapido: bool,
 }
 impl Default for Fig {
     fn default() -> Self {
@@ -209,6 +302,14 @@ impl Default for Fig {
             color_texto: None,
             color_rejilla: None,
             detras: None,
+            paso: [0.0; 3],
+            z: [-5.0, 5.0],
+            auto_z: true,
+            zoom3: 1.0,
+            apuntes: vec![],
+            polar: false,
+            eje_d: String::new(),
+            rapido: false,
         }
     }
 }
@@ -232,9 +333,32 @@ fn mezcla(a: C, b: C, f: f64) -> C {
 /// Escritura de un número en un eje.
 /// Los números de los gráficos llevan coma decimal.
 pub static COMA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Separador de miles: 0 ninguno, 1 espacio fino, 2 punto, 3 coma.
+pub static MILES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Pone los separadores elegidos a un número escrito con punto decimal; lo que no sean cifras no se toca.
+pub fn separa(s: &str) -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    let coma = COMA.load(Relaxed);
+    let sep = match MILES.load(Relaxed) {
+        1 => "\u{202f}",
+        2 if coma => ".",
+        3 if !coma => ",",
+        _ => "",
+    };
+    let ini = s.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+    let n = s[ini..].bytes().take_while(u8::is_ascii_digit).count();
+    let mut o = s[..ini].to_string();
+    for (i, c) in s[ini..ini + n].chars().enumerate() {
+        if i > 0 && (n - i).is_multiple_of(3) {
+            o.push_str(sep);
+        }
+        o.push(c);
+    }
+    let resto = &s[ini + n..];
+    o + &if coma { resto.replacen('.', ",", 1) } else { resto.to_string() }
+}
 pub fn cifra(x: f64) -> String {
-    let s = cifra_punto(x);
-    if COMA.load(std::sync::atomic::Ordering::Relaxed) { s.replace('.', ",") } else { s }
+    separa(&cifra_punto(x))
 }
 fn cifra_punto(x: f64) -> String {
     if x.abs() < 1e-12 {
@@ -250,6 +374,28 @@ fn cifra_punto(x: f64) -> String {
         format!("{x:.4}").trim_end_matches('0').trim_end_matches('.').to_string()
     };
     s.replace('-', "−")
+}
+/// Lo que hay entre las llaves que siguen, o el carácter suelto.
+fn grupo(c: &mut std::iter::Peekable<std::str::Chars>) -> String {
+    let mut o = String::new();
+    if c.peek() != Some(&'{') {
+        return c.next().map(String::from).unwrap_or_default();
+    }
+    let mut hondo = 0;
+    for x in c.by_ref() {
+        match x {
+            '{' => hondo += 1,
+            '}' => hondo -= 1,
+            _ => {}
+        }
+        if hondo == 0 {
+            break;
+        }
+        if hondo > 1 || x != '{' {
+            o.push(x);
+        }
+    }
+    o
 }
 /// Texto sencillo a partir de LaTeX, para títulos y leyendas.
 pub fn llano(s: &str) -> String {
@@ -270,7 +416,15 @@ pub fn llano(s: &str) -> String {
                     "cdot" | "times" => o.push('·'),
                     "le" | "leq" => o.push('≤'),
                     "ge" | "geq" => o.push('≥'),
-                    "left" | "right" | "mathrm" | "text" | "frac" => {}
+                    "left" | "right" | "mathrm" | "text" => {}
+                    "frac" | "dfrac" | "tfrac" => {
+                        let par = |s: String| if s.chars().all(|x| x.is_alphanumeric() || matches!(x, '.' | ',' | '²' | '³')) { s } else { format!("({s})") };
+                        let (n, d) = (par(llano(&grupo(&mut c))), par(llano(&grupo(&mut c))));
+                        let _ = write!(o, "{n}/{d}");
+                    }
+                    "sqrt" => {
+                        let _ = write!(o, "√({})", llano(&grupo(&mut c)));
+                    }
                     w => o.push_str(nucleo::lector::simbolo(w).unwrap_or(w)),
                 }
             }
@@ -283,8 +437,7 @@ pub fn llano(s: &str) -> String {
                 o.push('³');
             }
             '^' if c.peek() == Some(&'{') => {
-                c.next();
-                let g: String = c.by_ref().take_while(|x| *x != '}').collect();
+                let g = llano(&grupo(&mut c));
                 match g.as_str() {
                     "2" => o.push('²'),
                     "3" => o.push('³'),
@@ -313,6 +466,14 @@ fn marcas(a: f64, b: f64, n: f64) -> Vec<f64> {
     let paso = pot * [1.0, 2.0, 2.5, 5.0, 10.0].into_iter().find(|f| pot * f >= bruto * 0.999).unwrap_or(10.0);
     let i0 = (a / paso - 1e-9).ceil();
     (0..60).map(|i| (i0 + f64::from(i)) * paso).take_while(|x| *x <= b + paso * 1e-6).collect()
+}
+/// Marcas de un eje con la separación pedida, si no salen demasiadas.
+fn marcas_de(r: [f64; 2], n: f64, paso: f64) -> Vec<f64> {
+    if paso > 0.0 && paso.is_finite() && (r[1] - r[0]) / paso <= 80.0 {
+        let i0 = (r[0] / paso - 1e-9).ceil();
+        return (0..82).map(|i| (i0 + f64::from(i)) * paso).take_while(|x| *x <= r[1] + paso * 1e-6).collect();
+    }
+    marcas(r[0], r[1], n)
 }
 /// Recorte de un segmento a un rectángulo.
 fn recorta(a: Pt, b: Pt, r: [f64; 4]) -> Option<(Pt, Pt)> {
@@ -402,9 +563,45 @@ enum Hecha {
     Curva3(Vec<[f64; 3]>),
     Puntos3(Vec<[f64; 3]>),
     Malla3 { n: usize, p: Vec<[f64; 3]> },
+    Caras3(Vec<[[f64; 3]; 3]>),
+    /// Desde, hasta y tamaño relativo.
+    Flechas3(Vec<([f64; 3], [f64; 3], f64)>),
+    /// Abscisa, apertura, máximo, mínimo y cierre.
+    Velas(Vec<[f64; 5]>, f64),
+    /// Casillas de color: bordes en x, bordes en y, y valores por filas.
+    Celdas(Vec<f64>, Vec<f64>, Vec<f64>),
+    Radar(Vec<(String, f64)>),
 }
-/// Datos de una referencia de hoja («A1:A20»); `None` si no lo es.
-pub type Datos<'a> = &'a dyn Fn(&str) -> Option<Vec<f64>>;
+/// Columna de datos. Un texto es su posición en `textos`, contada desde 1; una fecha, sus días desde 1970.
+#[derive(Clone, Debug, Default)]
+pub struct Serie {
+    pub v: Vec<f64>,
+    pub fecha: bool,
+    pub textos: Option<std::sync::Arc<Vec<String>>>,
+}
+impl From<Vec<f64>> for Serie {
+    fn from(v: Vec<f64>) -> Serie {
+        Serie { v, ..Serie::default() }
+    }
+}
+impl From<&datos::Columna> for Serie {
+    fn from(c: &datos::Columna) -> Serie {
+        Serie { v: c.v.clone(), fecha: c.fecha, textos: c.textos.clone() }
+    }
+}
+impl Serie {
+    /// Cómo se lee un valor de la columna.
+    pub fn escrito(&self, x: f64) -> String {
+        match &self.textos {
+            _ if !x.is_finite() => String::new(),
+            Some(t) => t.get((x as usize).wrapping_sub(1)).cloned().unwrap_or_default(),
+            None if self.fecha => datos::fecha(x),
+            None => cifra(x),
+        }
+    }
+}
+/// Datos de una referencia: un rango de una hoja («A1:A20») o la columna de un archivo; `None` si no lo es.
+pub type Datos<'a> = &'a dyn Fn(&str) -> Option<Serie>;
 
 impl Fig {
     /// Figura nueva con una capa vacía del tipo pedido.
@@ -430,6 +627,12 @@ impl Fig {
                 }
             }
             Tipo::Integral | Tipo::Tangente => self.x = [-5.0, 5.0],
+            Tipo::Solucion => (self.x, self.y, self.auto_y) = ([-5.0, 5.0], [-5.0, 5.0], false),
+            Tipo::Sucesion => self.x = [0.0, 20.0],
+            Tipo::Implicita3 | Tipo::Campo3 => {
+                let r = if t == Tipo::Campo3 { [-2.0, 2.0] } else { [-4.0, 4.0] };
+                (self.x, self.y, self.z, self.auto_z) = (r, r, r, false);
+            }
             _ => {}
         }
     }
@@ -461,15 +664,33 @@ impl Fig {
         self.auto_x = false;
         self.auto_y = false;
     }
+    /// Acerca o aleja `f` veces dejando quieto el punto que está en la fracción `en` de los ejes.
+    pub fn acerca_en(&mut self, f: [f64; 2], en: [f64; 2]) {
+        for (k, r) in [&mut self.x, &mut self.y].into_iter().enumerate() {
+            let ir = |a: f64, b: f64| {
+                let c = a + (b - a) * en[k];
+                (c - (c - a) / f[k], c + (b - c) / f[k])
+            };
+            let n = if self.log[k] && r[0] > 0.0 {
+                let (a, b) = ir(r[0].ln(), r[1].ln());
+                [a.exp(), b.exp()]
+            } else {
+                let (a, b) = ir(r[0], r[1]);
+                [a, b]
+            };
+            let d = n[1] - n[0];
+            if d.is_finite() && d < 1e14 && d > (n[0].abs() + n[1].abs()) * 1e-12 + 1e-300 {
+                *r = n;
+            }
+        }
+        (self.auto_x, self.auto_y) = (false, false);
+    }
     pub fn tridi(&self) -> bool {
         self.capas.iter().any(|c| c.visible && c.tipo.tres())
     }
     fn calcula(&self, c: &Capa, h: &Hoja, d: Datos<'_>) -> Result<Hecha, String> {
         let num = |s: &str| -> Result<Vec<f64>, String> {
-            if let Some(v) = d(s.trim()) {
-                return Ok(v);
-            }
-            h.datos(s)
+            mas::columna(s, h, d).map(|s| s.v)
         };
         let par = || -> Result<Vec<Pt>, String> {
             let y = num(&c.b)?;
@@ -477,8 +698,9 @@ impl Fig {
             if x.len() != y.len() {
                 return Err(format!("Las columnas tienen {} y {} valores", x.len(), y.len()));
             }
-            Ok(x.into_iter().zip(y).filter(|p| p.0.is_finite() && p.1.is_finite()).take(20000).collect())
+            Ok(x.into_iter().zip(y).filter(|p| p.0.is_finite() && p.1.is_finite()).collect())
         };
+        let n_de = |n: usize| if c.detalle > 0 { (c.detalle as usize).clamp(4, 400) } else { n } / if self.rapido { 2 } else { 1 };
         let en = |s: &str, v: &[&str]| -> Result<nucleo::hoja::Curva, String> {
             let mut e = String::new();
             for x in v {
@@ -509,6 +731,88 @@ impl Fig {
                 Hecha::Curva((0..=1200).map(|i| self.t[0] + (self.t[1] - self.t[0]) * f64::from(i) / 1200.0).map(|t| (f.en(t) * t.cos(), f.en(t) * t.sin())).collect())
             }
             Tipo::Linea | Tipo::Area => Hecha::Curva(par()?),
+            Tipo::Sucesion => {
+                let f = en(&c.a, &["n", "k", "i", "x"])?;
+                let (a, b) = (self.x[0].ceil(), self.x[1].floor());
+                Hecha::Puntos((0..=((b - a).clamp(0.0, 3000.0) as usize)).map(|i| a + i as f64).map(|x| (x, f.en(x))).filter(|p| p.1.is_finite()).collect())
+            }
+            Tipo::Solucion => {
+                let f = h.superficie(&c.a, "x", "y")?;
+                Hecha::Curva(mas::integra(&f, (c.p[0], c.p[1]), self.x, (self.y[1] - self.y[0]).abs()))
+            }
+            Tipo::Banda => {
+                let (lo, hi) = (num(&c.b)?, num(&c.c)?);
+                let x = if c.a.trim().is_empty() { (1..=lo.len()).map(|i| i as f64).collect() } else { num(&c.a)? };
+                Hecha::Entre(x.into_iter().zip(lo).zip(hi).map(|((x, a), b)| (x, a, b)).filter(|q| q.0.is_finite() && q.1.is_finite() && q.2.is_finite()).collect(), f64::NAN)
+            }
+            Tipo::Velas => {
+                let q = [num(&c.b)?, num(&c.c)?, num(&c.d)?, num(&c.e)?];
+                let n = q.iter().map(Vec::len).min().unwrap_or(0);
+                let x = if c.a.trim().is_empty() { (1..=n).map(|i| i as f64).collect() } else { num(&c.a)? };
+                let v: Vec<[f64; 5]> = (0..n.min(x.len())).map(|i| [x[i], q[0][i], q[1][i], q[2][i], q[3][i]]).filter(|q| q.iter().all(|v| v.is_finite())).collect();
+                let w = v.windows(2).map(|w| (w[1][0] - w[0][0]).abs()).filter(|d| *d > 0.0).fold(f64::INFINITY, f64::min);
+                Hecha::Velas(v, if w.is_finite() { w * 0.66 } else { 0.66 })
+            }
+            Tipo::Cascada => {
+                let mut s = 0.0;
+                Hecha::Barras(
+                    par()?
+                        .into_iter()
+                        .map(|q| {
+                            let a = s;
+                            s += q.1;
+                            (q.0 - 0.38, q.0 + 0.38, a, s)
+                        })
+                        .collect(),
+                )
+            }
+            Tipo::Acumulada => {
+                let mut v = num(&c.a)?;
+                v.retain(|x| x.is_finite());
+                v.sort_by(f64::total_cmp);
+                let n = v.len().max(1) as f64;
+                Hecha::Curva(v.iter().enumerate().flat_map(|(i, x)| [(*x, i as f64 / n), (*x, (i + 1) as f64 / n)]).collect())
+            }
+            Tipo::Histo2 => {
+                let p = par()?;
+                let (Some((x0, x1)), Some((y0, y1))) = (extremos(p.iter().map(|q| q.0)), extremos(p.iter().map(|q| q.1))) else { return Err("Sin datos".into()) };
+                let n = n_de(((p.len() as f64).sqrt() as usize).clamp(8, 40)).min(200);
+                let (w, a) = (((x1 - x0) / n as f64).max(1e-300), ((y1 - y0) / n as f64).max(1e-300));
+                let mut z = vec![0.0; n * n];
+                for q in &p {
+                    z[(((q.1 - y0) / a) as usize).min(n - 1) * n + (((q.0 - x0) / w) as usize).min(n - 1)] += 1.0;
+                }
+                z.iter_mut().filter(|v| **v == 0.0).for_each(|v| *v = f64::NAN);
+                Hecha::Celdas((0..=n).map(|i| x0 + w * i as f64).collect(), (0..=n).map(|i| y0 + a * i as f64).collect(), z)
+            }
+            Tipo::CalorDatos | Tipo::SuperficieDatos => {
+                let (x, y, z) = (num(&c.a)?, num(&c.b)?, num(&c.c)?);
+                let p: Vec<[f64; 3]> = x.into_iter().zip(y).zip(z).map(|((x, y), z)| [x, y, z]).filter(|p| p.iter().all(|v| v.is_finite())).collect();
+                if p.len() < 3 {
+                    return Err("Sin datos".into());
+                }
+                if c.tipo == Tipo::CalorDatos {
+                    let (a, b, z) = mas::casillas(&p);
+                    Hecha::Celdas(a, b, z)
+                } else {
+                    let n = n_de(44).min(120);
+                    Hecha::Malla3 { n, p: mas::interpola(&p, n) }
+                }
+            }
+            Tipo::Radar => {
+                let v = num(&c.b)?;
+                let n = mas::nombres(&c.a, v.len(), d);
+                Hecha::Radar(n.into_iter().zip(v.into_iter().map(|x| if x.is_finite() { x } else { 0.0 })).take(36).collect())
+            }
+            Tipo::Implicita3 => {
+                let e = c.a.split_once('=').map_or_else(|| c.a.clone(), |(a, b)| format!("({a})-({b})"));
+                let f = h.campo(&e, &["x", "y", "z"])?;
+                Hecha::Caras3(mas::isosuperficie(&f, [self.x, self.y, self.z], n_de(30).clamp(6, 70)))
+            }
+            Tipo::Campo3 => {
+                let f = [h.campo(&c.a, &["x", "y", "z"])?, h.campo(&c.b, &["x", "y", "z"])?, h.campo(&c.c, &["x", "y", "z"])?];
+                Hecha::Flechas3(mas::campo3(&|q| [f[0](q), f[1](q), f[2](q)], [self.x, self.y, self.z], n_de(if self.rapido { 12 } else { 6 }).clamp(2, 14)))
+            }
             Tipo::Escalon => {
                 let p = par()?;
                 Hecha::Curva(p.iter().enumerate().flat_map(|(i, q)| p.get(i + 1).map_or_else(|| vec![*q], |s| vec![*q, (s.0, q.1)])).collect())
@@ -525,8 +829,8 @@ impl Fig {
                 if v.iter().sum::<f64>() <= 0.0 {
                     return Err("Sin datos".into());
                 }
-                let n: Vec<&str> = c.a.split(';').map(str::trim).collect();
-                Hecha::Tarta(v.into_iter().enumerate().map(|(i, x)| (n.get(i).map(|s| llano(s)).unwrap_or_default(), x)).collect())
+                let n = mas::nombres(&c.a, v.len(), d);
+                Hecha::Tarta(n.into_iter().zip(v).collect())
             }
             Tipo::Densidad => {
                 let mut v = num(&c.a)?;
@@ -548,7 +852,7 @@ impl Fig {
                 if x.len() != y.len() || y.len() != z.len() {
                     return Err(format!("Las columnas tienen {}, {} y {} valores", x.len(), y.len(), z.len()));
                 }
-                Hecha::Puntos3(x.into_iter().zip(y).zip(z).map(|((x, y), z)| [x, y, z]).filter(|p| p.iter().all(|v| v.is_finite())).take(20000).collect())
+                Hecha::Puntos3(x.into_iter().zip(y).zip(z).map(|((x, y), z)| [x, y, z]).filter(|p| p.iter().all(|v| v.is_finite())).collect())
             }
             Tipo::Curva3 => {
                 let f = [en(&c.a, &["t"])?, en(&c.b, &["t"])?, en(&c.c, &["t"])?];
@@ -556,7 +860,7 @@ impl Fig {
             }
             Tipo::Superficie3 => {
                 let f = (h.superficie(&c.a, "u", "v")?, h.superficie(&c.b, "u", "v")?, h.superficie(&c.c, "u", "v")?);
-                let n = 48;
+                let n = n_de(48);
                 let e = |r: [f64; 2], i: usize| r[0] + (r[1] - r[0]) * i as f64 / n as f64;
                 Hecha::Malla3 { n, p: (0..=n).flat_map(|j| (0..=n).map(move |i| (i, j))).map(|(i, j)| (e(self.t, i), e(c.p, j))).map(|(u, v)| [f.0(u, v), f.1(u, v), f.2(u, v)]).collect() }
             }
@@ -564,7 +868,7 @@ impl Fig {
                 let f = en(&c.a, &["x", "t"])?;
                 let g = if c.b.trim().is_empty() { None } else { Some(en(&c.b, &["x", "t"])?) };
                 let (a, b) = (c.p[0], c.p[1]);
-                let n = 2000;
+                let n = 2000i32;
                 let q: Vec<(f64, f64, f64)> = (0..=n).map(|i| a + (b - a) * f64::from(i) / f64::from(n)).map(|x| (x, f.en(x), g.as_ref().map_or(0.0, |g| g.en(x)))).collect();
                 // Simpson.
                 let s: f64 = q.iter().enumerate().map(|(i, q)| (q.1 - q.2) * if i == 0 || i == n as usize { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 }).sum();
@@ -582,7 +886,7 @@ impl Fig {
             Tipo::Region => {
                 let (e, menor) = mas::desigualdad(&c.a).ok_or("Escribe una desigualdad, como y < x²")?;
                 let f = h.superficie(&e, "x", "y")?;
-                let n = 120;
+                let n = if self.rapido { 60 } else { 140 };
                 Hecha::Region { n, z: (0..=n).flat_map(|j| (0..=n).map(move |i| (i, j))).map(|(i, j)| f(xs(i, n), ys(j, n)) * if menor { -1.0 } else { 1.0 }).collect() }
             }
             Tipo::Corriente => {
@@ -614,7 +918,7 @@ impl Fig {
                 let mut v = num(&c.a)?;
                 v.retain(|x| x.is_finite());
                 let (a, b) = extremos(v.iter().copied()).ok_or("Sin datos")?;
-                let k = ((v.len() as f64).log2().ceil() as usize + 1).clamp(1, 60);
+                let k = if c.detalle > 0 { (c.detalle as usize).min(500) } else { ((v.len() as f64).log2().ceil() as usize + 1).clamp(1, 60) };
                 let w = if b > a { (b - a) / k as f64 } else { 1.0 };
                 let mut n = vec![0.0; k];
                 for x in &v {
@@ -643,13 +947,13 @@ impl Fig {
             Tipo::Implicita => {
                 let e = c.a.split_once('=').map_or_else(|| c.a.clone(), |(a, b)| format!("({a})-({b})"));
                 let f = h.superficie(&e, "x", "y")?;
-                let n = 160;
+                let n = if self.rapido { 80 } else { 200 };
                 let z: Vec<f64> = (0..=n).flat_map(|j| (0..=n).map(move |i| (i, j))).map(|(i, j)| f(xs(i, n), ys(j, n))).collect();
                 Hecha::Segmentos(nivel(&z, n, 0.0).into_iter().map(|(a, b)| (self.de_malla(a, n), self.de_malla(b, n))).collect())
             }
             Tipo::Superficie | Tipo::Contorno | Tipo::Calor => {
                 let f = h.superficie(&c.a, "x", "y")?;
-                let n = if c.tipo == Tipo::Superficie { 44 } else { 90 };
+                let n = if c.tipo == Tipo::Superficie { n_de(44) } else if self.rapido { 45 } else { 90 };
                 Hecha::Malla { n, z: (0..=n).flat_map(|j| (0..=n).map(move |i| (i, j))).map(|(i, j)| f(xs(i, n), ys(j, n))).collect() }
             }
             Tipo::Campo => {
@@ -700,12 +1004,19 @@ impl Fig {
             con = n;
             &con
         };
+        // Filtros, grupos y resúmenes salen como capas corrientes con sus columnas ya preparadas.
+        let (series, capas, mut eje) = mas::despliega(self, hoja, d);
+        let con_series = |s: &str| s.trim().strip_prefix('\u{1}').map_or_else(|| d(s), |k| series.get(k.parse::<usize>().ok()?).cloned());
+        let d: Datos<'_> = &con_series;
+        if !self.rotulos.trim().is_empty() {
+            eje = mas::Eje { nombres: self.rotulos.split(';').map(|s| llano(s.trim())).filter(|s| !s.is_empty()).collect(), ..eje };
+        }
         let mut hechas = vec![];
         let ok = |r: &[f64; 2]| r[0].is_finite() && r[1].is_finite() && r[1] > r[0] && r[1] - r[0] < 1e15;
-        if !ok(&self.x) || !ok(&self.y) || !ok(&self.t) {
+        if !ok(&self.x) || !ok(&self.y) || !ok(&self.t) || !ok(&self.z) {
             o.errors.push("El intervalo de los ejes no es válido".into());
         } else {
-            for (i, c) in self.capas.iter().enumerate().filter(|c| c.1.visible).take(32) {
+            for (i, c) in capas.iter().map(|c| (c.0, &c.1)) {
                 let color = c.color.unwrap_or(PALETA[i % PALETA.len()]);
                 let color = if self.oscuro { mezcla(color, [255; 3], 0.28) } else { color };
                 match self.calcula(c, hoja, d) {
@@ -721,16 +1032,25 @@ impl Fig {
         agrupa(&mut hechas, self.apila);
         o.log = self.log;
         for (c, k, d) in &hechas {
-            if let (Hecha::Curva(q), Tipo::Funcion | Tipo::Linea | Tipo::Tangente | Tipo::Densidad) = (d, c.tipo) {
+            if let (Hecha::Curva(q), Tipo::Funcion | Tipo::Linea | Tipo::Tangente | Tipo::Densidad | Tipo::Acumulada | Tipo::Solucion | Tipo::Area) = (d, c.tipo)
+                && !c.eje2
+                && q.len() <= 20_000
+            {
                 o.curvas.push((*k, q.clone()));
             }
         }
         if hechas.iter().any(|x| matches!(x.2, Hecha::Tarta(_))) {
             self.tarta(&mut o, &t, &hechas);
+        } else if hechas.iter().any(|x| matches!(x.2, Hecha::Radar(_))) {
+            self.radar(&mut o, &t, &hechas);
         } else if self.tridi() {
             self.pinta3(&mut o, &t, &hechas);
         } else {
-            self.pinta2(&mut o, &t, &hechas, hoja, d);
+            o.fecha = eje.fecha && !eje.tumbado;
+            if !eje.tumbado {
+                o.nombres.clone_from(&eje.nombres);
+            }
+            self.pinta2(&mut o, &t, &hechas, hoja, d, &eje);
         }
         if !self.titulo.is_empty() {
             o.prims.push(P::Text { at: (w / 2.0, 3.0 + t.letra * 0.6), text: llano(&self.titulo), height: t.letra * 1.25, bold: true, anchor: A::Center, color: t.texto });
@@ -738,21 +1058,23 @@ impl Fig {
         o
     }
 
-    fn pinta2(&self, o: &mut PlotRendered, t: &Tema, v: &[(&Capa, C, Hecha)], hoja: &Hoja, datos: Datos<'_>) {
+    fn pinta2(&self, o: &mut PlotRendered, t: &Tema, v: &[(&Capa, C, Hecha)], hoja: &Hoja, datos: Datos<'_>, eje: &mas::Eje) {
         let (w, h) = o.size;
         let z = t.letra;
-        let malla = v.iter().any(|x| matches!(x.2, Hecha::Malla { .. }));
+        let malla = v.iter().any(|x| matches!(x.2, Hecha::Malla { .. } | Hecha::Celdas(..)));
         // Intervalos.
         let (mut x, mut y) = (self.x, self.y);
         let (mut px, mut py): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
+        let mut py2: Vec<f64> = vec![];
         let (mut solo_datos, mut cero) = (true, false);
         for (c, _, d) in v {
+            let py = if c.eje2 { &mut py2 } else { &mut py };
             match d {
                 Hecha::Curva(p) | Hecha::Puntos(p) => {
                     px.extend(p.iter().filter(|p| p.1.is_finite()).map(|p| p.0));
                     py.extend(p.iter().map(|p| p.1).filter(|y| y.is_finite()));
                     solo_datos &= c.tipo.datos() || matches!(c.tipo, Tipo::Parametrica | Tipo::Polar);
-                    cero |= matches!(c.tipo, Tipo::Area | Tipo::Tallos | Tipo::Densidad);
+                    cero |= !c.eje2 && matches!(c.tipo, Tipo::Area | Tipo::Tallos | Tipo::Densidad | Tipo::Acumulada);
                 }
                 Hecha::Barras(b) if c.tipo == Tipo::BarrasH => {
                     py.extend(b.iter().flat_map(|b| [b.0, b.1]));
@@ -763,14 +1085,14 @@ impl Fig {
                     // Con los valores escritos, sitio para ellos por encima.
                     let k = if c.valores { 1.1 } else { 1.0 };
                     py.extend(b.iter().flat_map(|b| [b.2, b.3 * k]));
-                    cero = true;
+                    cero |= !c.eje2;
                 }
                 Hecha::Violin(b) => {
                     px.extend([0.4, b.len() as f64 + 0.6]);
                     py.extend(b.iter().flat_map(|b| &b.0).map(|p| p.0));
                 }
                 Hecha::Globos(p) => {
-                    for (o, k) in [(&mut px, 0), (&mut py, 1)] {
+                    for (o, k) in [(&mut px, 0), (&mut *py, 1)] {
                         if let Some((a, b)) = extremos(p.iter().map(|p| if k == 0 { p.0.0 } else { p.0.1 })) {
                             o.extend([a - (b - a) * 0.12, a, b, b + (b - a) * 0.12]);
                         }
@@ -778,7 +1100,15 @@ impl Fig {
                 }
                 Hecha::Entre(p, _) => {
                     py.extend(p.iter().flat_map(|p| [p.1, p.2]).filter(|y| y.is_finite()));
-                    solo_datos = false;
+                    if c.tipo == Tipo::Banda { px.extend(p.iter().map(|p| p.0)) } else { solo_datos = false }
+                }
+                Hecha::Velas(q, w) => {
+                    px.extend(q.iter().flat_map(|q| [q[0] - w, q[0] + w]));
+                    py.extend(q.iter().flat_map(|q| [q[2], q[3]]));
+                }
+                Hecha::Celdas(a, b, _) => {
+                    px.extend([a.first(), a.last()].into_iter().flatten());
+                    py.extend([b.first(), b.last()].into_iter().flatten());
                 }
                 Hecha::Cajas(b) => {
                     px.extend([0.4, b.len() as f64 + 0.6]);
@@ -788,7 +1118,7 @@ impl Fig {
             }
         }
         if solo_datos && self.auto_x && let Some((a, b)) = extremos(px.iter().copied()) {
-            let m = if b > a { (b - a) * if v.iter().any(|x| matches!(x.2, Hecha::Barras(_) | Hecha::Cajas(_))) { 0.02 } else { 0.04 } } else { 1.0 };
+            let m = if b > a { (b - a) * if v.iter().any(|x| matches!(x.2, Hecha::Celdas(..))) { 0.0 } else if v.iter().any(|x| matches!(x.2, Hecha::Barras(_) | Hecha::Cajas(_))) { 0.02 } else { 0.04 } } else { 1.0 };
             x = if self.log[0] && a > 0.0 { [a / 1.15, b * 1.15] } else { [a - m, b + m] };
         }
         let auto_y = self.auto_y && !v.iter().any(|x| x.0.tipo.plano());
@@ -807,16 +1137,32 @@ impl Fig {
             if b - a < 1e-12 * a.abs().max(1.0) {
                 (a, b) = (a - 1.0, b + 1.0);
             }
-            let m = (b - a) * 0.06;
+            let m = if v.iter().any(|x| matches!(x.2, Hecha::Celdas(..))) { 0.0 } else { (b - a) * 0.06 };
             y = if self.log[1] && a > 0.0 { [a / 1.3, b * 1.3] } else { [if cero && a == 0.0 { 0.0 } else { a - m }, if cero && b == 0.0 { 0.0 } else { b + m }] };
         }
         let log = [self.log[0] && x[0] > 0.0, self.log[1] && y[0] > 0.0];
         // Hueco para números y rótulos.
         let centro = self.estilo == 2;
-        let ty = if log[1] { decadas(y) } else { marcas(y[0], y[1], (h / 13.0).clamp(3.0, 8.0)) };
-        let ancho_y = if self.sin_numeros { 0.0 } else { ty.iter().map(|v| cifra(*v).chars().count()).max().unwrap_or(1) as f64 * z * 0.6 };
+        let ny: &[String] = if eje.tumbado { &eje.nombres } else { &[] };
+        let ty: Vec<f64> = if !ny.is_empty() {
+            mas::saltea(ny.len(), y, h / (z * 1.5))
+        } else if log[1] {
+            decadas(y)
+        } else {
+            marcas_de(y, (h / 13.0).clamp(3.0, 14.0), self.paso[1])
+        };
+        let de_y = |m: f64| if ny.is_empty() { cifra(m) } else { ny.get((m as usize).wrapping_sub(1)).map(|s| mas::recorta_texto(s, 18)).unwrap_or_default() };
+        let ancho_y = if self.sin_numeros { 0.0 } else { ty.iter().map(|v| de_y(*v).chars().count()).max().unwrap_or(1) as f64 * z * if ny.is_empty() { 0.6 } else { 0.52 } };
+        // Segundo eje, a la derecha.
+        let y2 = extremos(py2.iter().copied()).map(|(a, b)| {
+            let (a, b) = if v.iter().any(|x| x.0.eje2 && matches!(x.2, Hecha::Barras(_))) { (a.min(0.0), b.max(0.0)) } else { (a, b) };
+            let m = if b > a { (b - a) * 0.06 } else { 1.0 };
+            [if a == 0.0 { 0.0 } else { a - m }, b + m]
+        });
+        let ty2 = y2.map(|r| marcas(r[0], r[1], (h / 13.0).clamp(3.0, 14.0))).unwrap_or_default();
+        let ancho_2 = if y2.is_none() { 0.0 } else { ty2.iter().map(|v| cifra(*v).chars().count()).max().unwrap_or(1) as f64 * z * 0.6 + 1.0 + if self.eje_d.is_empty() { 0.0 } else { z * 1.8 } };
         let izq = if centro { 4.0 } else { ancho_y + 4.0 + if self.ejes[1].is_empty() { 0.0 } else { z * 2.0 } };
-        let der = w - if malla { 9.0 + z * 3.4 } else { 5.0 };
+        let der = w - if malla { 9.0 + z * 3.4 } else { 5.0 } - ancho_2;
         let sup = if self.titulo.is_empty() { 4.0 } else { 5.5 + z * 1.6 };
         let inf = h - if centro { 4.0 } else { 3.5 + z * 1.5 + if self.ejes[0].is_empty() { 0.0 } else { z * 1.55 } } - if o.errors.is_empty() { 0.0 } else { z };
         if der - izq < 8.0 || inf - sup < 8.0 {
@@ -834,7 +1180,8 @@ impl Fig {
         }
         let fr = |v: f64, r: [f64; 2], l: bool| if l { (v.max(1e-300).ln() - r[0].ln()) / (r[1].ln() - r[0].ln()) } else { (v - r[0]) / (r[1] - r[0]) };
         let xx = |v: f64| izq + fr(v, x, log[0]) * (der - izq);
-        let yy = |v: f64| inf - fr(v, y, log[1]) * (inf - sup);
+        let ey = |r: [f64; 2], l: bool| move |v: f64| inf - fr(v, r, l) * (inf - sup);
+        let yy = ey(y, log[1]);
         o.range = [x[0], x[1], y[0], y[1]];
         o.viewport = [izq, sup, der - izq, inf - sup];
         let marco = [izq, sup, der, inf];
@@ -844,6 +1191,26 @@ impl Fig {
         // Mallas de color, debajo de todo.
         let mut escala = None;
         for (c, _, d) in v {
+            if let Hecha::Celdas(ex, ey, zz) = d
+                && let Some((a, b)) = extremos(zz.iter().copied())
+            {
+                let b = if b > a { b } else { a + 1.0 };
+                escala = Some((a, b));
+                let n = ex.len().saturating_sub(1).max(1);
+                for (k, m) in zz.iter().enumerate().filter(|m| m.1.is_finite()) {
+                    let (i, j) = (k % n, k / n);
+                    if let (Some(x0), Some(x1), Some(y0), Some(y1)) = (ex.get(i), ex.get(i + 1), ey.get(j), ey.get(j + 1)) {
+                        let (l, r, u, d) = (xx(*x0).max(izq), (xx(*x1) + 0.04).min(der), yy(*y1).max(sup), (yy(*y0) + 0.04).min(inf));
+                        if r > l && d > u {
+                            let f = (m - a) / (b - a);
+                            p.push(P::Rect { rect: [l, u, r - l, d - u], fill: Some(mapa(self.mapa, f)), stroke: None });
+                            if c.valores && r - l > z * 1.6 && d - u > z {
+                                p.push(P::Text { at: ((l + r) / 2.0, (u + d) / 2.0), text: cifra(red(*m)), height: z * 0.8, bold: false, anchor: A::Center, color: sobre(mapa(self.mapa, f)) });
+                            }
+                        }
+                    }
+                }
+            }
             let Hecha::Malla { n, z: zz } = d else { continue };
             let Some((a, b)) = extremos(zz.iter().copied()) else { continue };
             let b = if b > a { b } else { a + 1.0 };
@@ -867,7 +1234,7 @@ impl Fig {
                     }
                 }
             } else {
-                let k = 14;
+                let k = if c.detalle > 0 { c.detalle.min(80) + 1 } else { 14 };
                 for i in 1..k {
                     let f = f64::from(i) / f64::from(k);
                     for (q, r) in nivel(zz, *n, a + (b - a) * f) {
@@ -879,12 +1246,18 @@ impl Fig {
             }
         }
         // Rejilla y números.
-        let nombres: Vec<&str> = self.rotulos.split(';').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let nombres: &[String] = if eje.tumbado { &[] } else { &eje.nombres };
+        let mut paso_f = 0.0;
+        let largo = nombres.iter().map(|s| s.chars().count().min(16)).max().unwrap_or(0) as f64;
         let tx = if !nombres.is_empty() {
-            (1..=nombres.len()).map(|i| i as f64).filter(|v| *v >= x[0] && *v <= x[1]).collect()
+            mas::saltea(nombres.len(), x, (der - izq) / (z * (largo * 0.56 + 1.0)))
+        } else if eje.fecha && !eje.tumbado && !log[0] {
+            let (v, p) = mas::marcas_fecha(x, ((der - izq) / (z * 6.4)).clamp(2.0, 14.0));
+            paso_f = p;
+            v
         } else if self.pi && !log[0] {
             mas::marcas_pi(x[0], x[1], ((der - izq) / (z * 4.6)).clamp(3.0, 11.0))
-        } else if log[0] { decadas(x) } else { marcas(x[0], x[1], ((der - izq) / (z * 4.6)).clamp(3.0, 11.0)) };
+        } else if log[0] { decadas(x) } else { marcas_de(x, ((der - izq) / (z * 4.6)).clamp(3.0, 16.0), self.paso[0]) };
         let (ox, oy) = if centro { (xx(0.0f64.clamp(x[0], x[1])), yy(0.0f64.clamp(y[0], y[1]))) } else { (izq, inf) };
         if self.menor && self.rejilla && !malla {
             let (mx, my) = (menores(&tx, x, log[0]), menores(&ty, y, log[1]));
@@ -892,14 +1265,28 @@ impl Fig {
             mx.into_iter().map(xx).for_each(|u| raya(p, (u, sup), (u, inf), 0.09, c));
             my.into_iter().map(yy).for_each(|u| raya(p, (izq, u), (der, u), 0.09, c));
         }
+        let polar = self.polar && !malla;
+        if polar {
+            let r = [x[0], x[1]].iter().flat_map(|a| [y[0], y[1]].map(|b| a.hypot(b))).fold(0.0, f64::max);
+            let pasos = marcas(0.0, r, 9.0);
+            for m in pasos.iter().filter(|m| **m > 0.0) {
+                traza(p, (0..=120).map(|i| f64::from(i) / 120.0 * std::f64::consts::TAU).map(|a| (xx(m * a.cos()), yy(m * a.sin()))), marco, 0.13, t.guia, &[]);
+            }
+            for i in 0..12 {
+                let a = f64::from(i) * std::f64::consts::PI / 6.0;
+                if let Some((a, b)) = recorta((xx(0.0), yy(0.0)), (xx(r * a.cos()), yy(r * a.sin())), marco) {
+                    raya(p, a, b, 0.13, t.guia);
+                }
+            }
+        }
         for &m in &tx {
             let u = xx(m);
-            if self.rejilla && !malla {
+            if self.rejilla && !malla && !polar {
                 raya(p, (u, sup), (u, inf), 0.13, t.guia);
             }
             raya(p, (u, oy), (u, oy + 1.1), 0.2, t.eje);
             if !(centro && m.abs() < 1e-12) && !self.sin_numeros {
-                let s = nombres.get((m as usize).wrapping_sub(1)).map_or_else(|| if self.pi { mas::cifra_pi(m) } else { cifra(m) }, |s| llano(s));
+                let s = if paso_f > 0.0 { mas::cifra_fecha(m, paso_f) } else { nombres.get((m as usize).wrapping_sub(1)).map_or_else(|| if self.pi { mas::cifra_pi(m) } else { cifra(m) }, |s| mas::recorta_texto(s, 16)) };
                 p.push(P::Text { at: (u, oy + 1.6 + z * 0.62), text: s, height: z, bold: false, anchor: A::Center, color: t.numero });
             }
         }
@@ -908,12 +1295,23 @@ impl Fig {
             if u < sup - 1e-6 || u > inf + 1e-6 {
                 continue;
             }
-            if self.rejilla && !malla {
+            if self.rejilla && !malla && !polar {
                 raya(p, (izq, u), (der, u), 0.13, t.guia);
             }
             raya(p, (ox - 1.1, u), (ox, u), 0.2, t.eje);
             if !(centro && m.abs() < 1e-12) && !self.sin_numeros {
-                p.push(P::Text { at: (ox - 1.7, u), text: cifra(m), height: z, bold: false, anchor: A::Right, color: t.numero });
+                p.push(P::Text { at: (ox - 1.7, u), text: de_y(m), height: z, bold: false, anchor: A::Right, color: t.numero });
+            }
+        }
+        if let Some(r) = y2 {
+            let k = v.iter().find(|x| x.0.eje2).map_or(t.numero, |x| mezcla(x.1, t.texto, 0.25));
+            for m in &ty2 {
+                let u = ey(r, false)(*m);
+                raya(p, (der, u), (der + 1.1, u), 0.2, t.eje);
+                p.push(P::Text { at: (der + 1.7, u), text: cifra(*m), height: z, bold: false, anchor: A::Left, color: k });
+            }
+            if !self.eje_d.is_empty() {
+                p.push(P::TextAt { at: (der + ancho_2 - 0.5, (sup + inf) / 2.0), text: llano(&self.eje_d), height: z * 1.05, angle: 90.0, color: k });
             }
         }
         match self.estilo {
@@ -933,7 +1331,34 @@ impl Fig {
         // Capas.
         let mut renglon = 0.0;
         let desde = p.len();
+        // Rectas de referencia, por debajo de los datos.
+        for a in &self.apuntes {
+            let k = a.color.unwrap_or(mezcla(t.eje, t.texto, 0.4));
+            let (q, r, en, ancla) = match a.clase {
+                1 if a.x >= x[0] && a.x <= x[1] => ((xx(a.x), sup), (xx(a.x), inf), (xx(a.x) + 1.0, sup + z * 0.8), A::Left),
+                2 if a.y >= y[0] && a.y <= y[1] => ((izq, yy(a.y)), (der, yy(a.y)), (der - 1.0, yy(a.y) - z * 0.8), A::Right),
+                _ => continue,
+            };
+            p.push(P::Path { pts: vec![q, r], closed: false, stroke: Some((k, 0.35)), fill: None, dash: vec![1.8, 1.1] });
+            if !a.texto.trim().is_empty() {
+                p.push(P::Text { at: en, text: llano(&a.texto), height: z * 0.95, bold: false, anchor: ancla, color: k });
+            }
+        }
+        let leida = |a: f64| if eje.tumbado { cifra(red(a)) } else if eje.fecha { datos::fecha(a) } else { nombres.get((a as usize).wrapping_sub(1)).filter(|_| a.fract() == 0.0).cloned().unwrap_or_else(|| cifra(red(a))) };
         for (c, col, d) in v {
+            let (y, log) = match y2 {
+                Some(r) if c.eje2 => (r, [log[0], false]),
+                _ => (y, log),
+            };
+            let yy = ey(y, log[1]);
+            let dentro = |q: Pt| q.0 >= izq - 1e-6 && q.0 <= der + 1e-6 && q.1 >= sup - 1e-6 && q.1 <= inf + 1e-6;
+            if let Hecha::Curva(q) | Hecha::Puntos(q) = d
+                && c.tipo.datos()
+                && !matches!(c.tipo, Tipo::Densidad | Tipo::Acumulada)
+            {
+                let lee = q.iter().map(|q| ((xx(q.0), yy(q.1)), q)).filter(|q| dentro(q.0)).take(6000 - o.puntos.len().min(6000));
+                o.puntos.extend(lee.map(|(a, q)| (a, format!("{}{}\n{}", if c.nombre.is_empty() { String::new() } else { format!("{}\n", llano(&c.nombre)) }, leida(q.0), cifra(red(q.1))))));
+            }
             let g = c.grosor.clamp(0.1, 4.0);
             let guion = match c.trazo {
                 1 => vec![2.2, 1.3],
@@ -944,12 +1369,19 @@ impl Fig {
                 Hecha::Curva(q) => {
                     if matches!(c.tipo, Tipo::Area | Tipo::Densidad) {
                         let base = yy(0.0f64.clamp(y[0], y[1]));
+                        let corta = if q.len() > 6000 { q.len() / 3000 } else { 1 };
+                        let q: Vec<Pt> = q.iter().step_by(corta).copied().collect();
                         for s in q.windows(2) {
                             let (a, b) = ((xx(s[0].0), yy(s[0].1).clamp(sup, inf)), (xx(s[1].0), yy(s[1].1).clamp(sup, inf)));
                             p.push(P::Path { pts: vec![(a.0, base), a, b, (b.0, base)], closed: true, stroke: None, fill: Some(mezcla(*col, t.papel, 1.0 - c.relleno)), dash: vec![] });
                         }
                     }
-                    traza(p, q.iter().map(|q| (xx(q.0), if q.1.is_finite() { yy(q.1) } else { f64::NAN })), marco, g, *col, &guion);
+                    let papel = q.iter().map(|q| (xx(q.0), if q.1.is_finite() { yy(q.1) } else { f64::NAN }));
+                    // Con más datos que píxeles, de cada columna basta lo que sobresale.
+                    if q.len() > 6000 { traza(p, mas::aligera(papel).into_iter(), marco, g, *col, &guion) } else { traza(p, papel, marco, g, *col, &guion) }
+                    if c.tipo == Tipo::Solucion {
+                        marca(p, (xx(c.p[0]), yy(c.p[1])), marco, 1, g * 1.4, *col, t.papel);
+                    }
                     if c.tipo == Tipo::Tangente
                         && let [a, b] = q.as_slice()
                     {
@@ -971,7 +1403,30 @@ impl Fig {
                             }
                         }
                     }
-                    q.iter().for_each(|q| marca(p, (xx(q.0), yy(q.1)), marco, c.marca.max(1), g, *col, t.papel));
+                    // Los que caen unos encima de otros se pintan una vez.
+                    let fino = if q.len() > 4000 { 3.0 } else { 40.0 };
+                    let mut vistos = std::collections::HashSet::new();
+                    for q in q.iter().map(|q| (xx(q.0), yy(q.1))).filter(|q| dentro(*q)) {
+                        if vistos.insert(((q.0 * fino) as i32, (q.1 * fino) as i32)) {
+                            marca(p, q, marco, c.marca.max(1), if fino < 4.0 { g * 0.5 } else { g }, *col, t.papel);
+                        }
+                    }
+                }
+                Hecha::Velas(q, w) => {
+                    for q in q {
+                        let (m, l, r) = (xx(q[0]), xx(q[0] - w / 2.0).clamp(izq, der), xx(q[0] + w / 2.0).clamp(izq, der));
+                        // Sube, hueca; baja, llena: se distingue también sin color.
+                        let sube = q[4] >= q[1];
+                        if let Some((a, b)) = recorta((m, yy(q[2])), (m, yy(q[3])), marco) {
+                            raya(p, a, b, g * 0.6, *col);
+                        }
+                        let (u, d) = (yy(q[1].max(q[4])).clamp(sup, inf), yy(q[1].min(q[4])).clamp(sup, inf));
+                        if r > l {
+                            p.push(P::Rect { rect: [l, u, r - l, (d - u).max(0.12)], fill: Some(if sube { t.papel } else { *col }), stroke: Some((*col, g * 0.6)) });
+                        }
+                    }
+                    let lee = q.iter().map(|q| ((xx(q[0]), yy(q[4])), q)).filter(|q| dentro(q.0)).take(4000);
+                    o.puntos.extend(lee.map(|(a, q)| (a, format!("{}\n{} → {}\n{} … {}", leida(q[0]), cifra(q[1]), cifra(q[4]), cifra(q[3]), cifra(q[2])))));
                 }
                 Hecha::Barras(b) => {
                     let junto = c.tipo == Tipo::Histograma;
@@ -986,6 +1441,11 @@ impl Fig {
                             let (l, r, u) = (xx(a).clamp(izq, der), xx(b).clamp(izq, der), yy(v).clamp(sup, inf));
                             ([l, u.min(base), r - l, (u - base).abs()], ((l + r) / 2.0, u - z * 0.6), A::Center)
                         };
+                        let col = if c.tipo == Tipo::Cascada && v < base { &mezcla(*col, t.texto, 0.55) } else { col };
+                        if o.puntos.len() < 4000 && r0[2] > 0.0 {
+                            let q = if junto { format!("{} – {}", cifra(red(a)), cifra(red(b))) } else if tumba { eje.nombres.get(((a + b) / 2.0).round() as usize - 1).cloned().unwrap_or_else(|| cifra(red((a + b) / 2.0))) } else { leida(red((a + b) / 2.0)) };
+                            o.puntos.push((if tumba { (r0[0] + r0[2], r0[1] + r0[3] / 2.0) } else { (r0[0] + r0[2] / 2.0, r0[1]) }, format!("{q}\n{}", cifra(red(v - base)))));
+                        }
                         if r0[2] > 0.0 && r0[3] > 0.0 {
                             p.push(P::Rect { rect: r0, fill: Some(mezcla(*col, t.papel, if junto { 0.3 } else { 0.08 })), stroke: junto.then_some((t.papel, 0.25)) });
                         }
@@ -1103,8 +1563,8 @@ impl Fig {
                 && let Hecha::Curva(q) | Hecha::Puntos(q) = d
                 && c.tipo.datos()
             {
-                let e = datos(c.error.trim()).or_else(|| hoja.datos(&c.error).ok()).unwrap_or_default();
-                for (i, q) in q.iter().enumerate() {
+                let e = mas::columna(&c.error, hoja, datos).map(|s| s.v).unwrap_or_default();
+                for (i, q) in q.iter().enumerate().take(4000) {
                     let Some(e) = e.get(if e.len() == 1 { 0 } else { i }).copied().filter(|e| e.is_finite()) else { continue };
                     let (u, a, b) = (xx(q.0), yy(q.1 - e), yy(q.1 + e));
                     if a.is_finite() && b.is_finite() && u >= izq && u <= der {
@@ -1166,6 +1626,15 @@ impl Fig {
                 }
             }
         }
+        for a in self.apuntes.iter().filter(|a| a.clase == 0) {
+            let q = (xx(a.x), yy(a.y));
+            if q.0 >= izq && q.0 <= der && q.1 >= sup && q.1 <= inf {
+                let k = a.color.unwrap_or(t.texto);
+                marca(p, q, marco, 1, 0.7, k, t.papel);
+                let der_ = q.0 > (izq + der) / 2.0 + (der - izq) * 0.25;
+                p.push(P::Text { at: (q.0 + if der_ { -1.8 } else { 1.8 }, q.1 - z * 0.7), text: llano(&a.texto), height: z, bold: false, anchor: if der_ { A::Right } else { A::Left }, color: k });
+            }
+        }
         // Rótulos.
         if centro {
             p.push(P::Text { at: (der - 1.0, oy - 1.0 - z * 0.6), text: llano(&self.ejes[0]), height: z * 1.05, bold: false, anchor: A::Right, color: t.texto });
@@ -1178,7 +1647,7 @@ impl Fig {
             barra(p, self.mapa, [der + 2.5, sup, 2.6, inf - sup], (a, b), t);
         }
         // Leyenda.
-        let e: Vec<(String, C, &Capa)> = v.iter().filter(|(c, _, d)| !matches!(d, Hecha::Malla { .. }) && (!c.nombre.is_empty() || v.len() > 1)).map(|(c, k, _)| (llano(if !c.nombre.is_empty() { &c.nombre } else if c.tipo.datos() && !c.b.is_empty() { &c.b } else { &c.a }), *k, *c)).collect();
+        let e: Vec<(String, C, &Capa)> = v.iter().filter(|(c, _, d)| !matches!(d, Hecha::Malla { .. } | Hecha::Celdas(..)) && (!c.nombre.is_empty() || v.len() > 1)).map(|(c, k, _)| (mas::corto_de(c), *k, *c)).collect();
         if self.leyenda > 0 && !e.is_empty() {
             let (lw, lh) = (e.iter().map(|x| x.0.chars().count()).max().unwrap_or(1) as f64 * z * 0.62 + 12.0, e.len() as f64 * z * 1.5 + 2.0);
             let en = |k: u8| (if matches!(k, 1 | 3) { der - lw - 2.0 } else { izq + 2.0 }, if k <= 2 { sup + 2.0 } else { inf - lh - 2.0 });
@@ -1186,13 +1655,13 @@ impl Fig {
             p.push(P::Rect { rect: [lx, ly, lw, lh], fill: Some(t.papel), stroke: Some((t.guia, 0.2)) });
             for (i, (s, col, c)) in e.iter().enumerate() {
                 let y = ly + 1.0 + z * 1.5 * (i as f64 + 0.5);
-                if matches!(c.tipo, Tipo::Barras | Tipo::BarrasH | Tipo::Histograma | Tipo::Area | Tipo::Cajas | Tipo::Violin | Tipo::Densidad | Tipo::Region | Tipo::Integral) {
+                if matches!(c.tipo, Tipo::Barras | Tipo::BarrasH | Tipo::Histograma | Tipo::Area | Tipo::Cajas | Tipo::Violin | Tipo::Densidad | Tipo::Region | Tipo::Integral | Tipo::Banda | Tipo::Cascada | Tipo::Velas) {
                     p.push(P::Rect { rect: [lx + 3.0, y - z * 0.35, 3.6, z * 0.7], fill: Some(*col), stroke: None });
                 } else {
-                    if !matches!(c.tipo, Tipo::Puntos | Tipo::Burbujas) {
+                    if !matches!(c.tipo, Tipo::Puntos | Tipo::Burbujas | Tipo::Sucesion) {
                         p.push(P::Path { pts: vec![(lx + 1.8, y), (lx + 7.6, y)], closed: false, stroke: Some((*col, c.grosor)), fill: None, dash: if c.trazo > 0 { vec![1.4, 0.8] } else { vec![] } });
                     }
-                    if matches!(c.tipo, Tipo::Puntos | Tipo::Burbujas) || c.marca > 0 {
+                    if matches!(c.tipo, Tipo::Puntos | Tipo::Burbujas | Tipo::Sucesion) || c.marca > 0 {
                         marca(p, (lx + 4.7, y), marco, c.marca.max(1), c.grosor, *col, t.papel);
                     }
                 }
@@ -1207,15 +1676,26 @@ impl Fig {
         let nube = |k: usize| {
             v.iter().filter_map(|(_, _, d)| if let Hecha::Curva3(p) | Hecha::Puntos3(p) | Hecha::Malla3 { p, .. } = d { Some(p) } else { None }).flatten().map(move |p| p[k])
         };
-        let zz = || v.iter().filter_map(|(_, _, d)| if let Hecha::Malla { z, .. } = d { Some(z) } else { None }).flatten().copied().chain(nube(2));
+        let zz = || v.iter().filter_map(|(_, _, d)| if let Hecha::Malla { z, .. } = d { Some(z) } else { None }).flatten().copied().chain(nube(2)).filter(|z| z.is_finite());
         // Lo que no depende de los ejes manda sobre ellos, salvo que se hayan fijado.
-        let funcion = v.iter().any(|x| matches!(x.2, Hecha::Malla { .. }));
+        let espacio = v.iter().any(|x| matches!(x.2, Hecha::Caras3(_) | Hecha::Flechas3(_)));
+        let funcion = espacio || v.iter().any(|x| matches!(x.2, Hecha::Malla { .. }));
         let eje = |r: [f64; 2], auto: bool, k: usize| match extremos(nube(k)).filter(|e| auto && !funcion && e.1 > e.0) {
             Some((a, b)) => [a - (b - a) * 0.04, b + (b - a) * 0.04],
             None => r,
         };
         let (rx, ry) = (eje(self.x, self.auto_x, 0), eje(self.y, self.auto_y, 1));
-        let (z0, mut z1) = extremos(zz()).unwrap_or((-1.0, 1.0));
+        let (z0, mut z1) = if !self.auto_z || espacio {
+            (self.z[0], self.z[1])
+        } else {
+            let (a, b) = extremos(zz()).unwrap_or((-1.0, 1.0));
+            // Un polo no debe aplastar el resto de la superficie.
+            let mut q: Vec<f64> = zz().collect();
+            q.sort_by(f64::total_cmp);
+            let k = |f: f64| q.get(((q.len().max(1) - 1) as f64 * f) as usize).copied().unwrap_or(0.0);
+            let (c, d) = (k(0.03), k(0.97));
+            if funcion && b - a > 8.0 * (d - c).max(1e-300) { (a.max(c - (d - c) * 0.4), b.min(d + (d - c) * 0.4)) } else { (a, b) }
+        };
         if z1 - z0 < 1e-12 {
             z1 = z0 + 1.0;
         }
@@ -1230,7 +1710,7 @@ impl Fig {
         let (v0, v1) = extremos(esq.iter().map(|q| q.1)).unwrap_or((-1.0, 1.0));
         let sup = if self.titulo.is_empty() { 4.0 } else { 6.0 + z * 1.6 };
         let caja = [6.0 + z * 3.2, sup, w - 14.0 - z * 3.4, h - 5.0 - z * 2.6];
-        let k = ((caja[2] - caja[0]) / (u1 - u0)).min((caja[3] - caja[1]) / (v1 - v0)).max(1.0);
+        let k = ((caja[2] - caja[0]) / (u1 - u0)).min((caja[3] - caja[1]) / (v1 - v0)).max(1.0) * if self.zoom3.is_finite() { self.zoom3.clamp(0.2, 20.0) } else { 1.0 };
         let (cx, cy) = ((caja[0] + caja[2]) / 2.0, (caja[1] + caja[3]) / 2.0);
         let at = |x: f64, y: f64, q: f64| {
             let s = pr(x, y, q);
@@ -1248,7 +1728,7 @@ impl Fig {
             p.push(P::Path { pts: c.iter().map(|q| at(q.0, q.1, q.2)).collect(), closed: true, stroke: Some((t.guia, 0.2)), fill: Some(t.papel), dash: vec![] });
         }
         let f = |v: f64, r: [f64; 2]| (v - r[0]) / (r[1] - r[0]);
-        let (tx, ty, tz) = (marcas(rx[0], rx[1], 5.0), marcas(ry[0], ry[1], 5.0), marcas(z0, z1, 4.0));
+        let (tx, ty, tz) = (marcas_de(rx, 5.0, self.paso[0]), marcas_de(ry, 5.0, self.paso[1]), marcas_de([z0, z1], 4.0, self.paso[2]));
         if self.rejilla {
             for m in &tx {
                 let u = f(*m, rx);
@@ -1292,14 +1772,34 @@ impl Fig {
                     }
                     continue;
                 }
+                Hecha::Caras3(_) => (0, vec![]),
+                Hecha::Flechas3(q) => {
+                    for (a, b, k) in q {
+                        let (a, b) = (en(a), en(b));
+                        let (u, w) = (at(a.0, a.1, a.2), at(b.0, b.1, b.2));
+                        let kk = if c.color.is_some() { *col } else { mapa(self.mapa, 0.1 + 0.8 * k) };
+                        let prof = pr((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0).2;
+                        caras.push((prof, P::Path { pts: vec![u, w], closed: false, stroke: Some((kk, g * 0.7)), fill: None, dash: vec![] }));
+                        let mut m = vec![];
+                        punta(&mut m, u, w, 1.3 + g * 0.5, kk);
+                        caras.extend(m.into_iter().map(|m| (prof + 1e-6, m)));
+                    }
+                    continue;
+                }
                 _ => continue,
             };
-            for j in 0..n {
-                for i in 0..n {
-                    let Some(e4) = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| malla.get(j * (n + 1) + i).copied()).into_iter().collect::<Option<Vec<_>>>() else { continue };
+            let tri: Vec<Vec<(f64, f64, f64)>> = if let Hecha::Caras3(q) = d { q.iter().map(|q| vec![en(&q[0]), en(&q[1]), en(&q[2]), en(&q[2])]).collect() } else { vec![] };
+            let cuadros = (0..n).flat_map(|j| (0..n).map(move |i| (i, j))).filter_map(|(i, j)| [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| malla.get(j * (n + 1) + i).copied()).into_iter().collect::<Option<Vec<_>>>());
+            {
+                for mut e4 in cuadros.chain(tri) {
                     if e4.iter().any(|v| !v.0.is_finite() || !v.1.is_finite() || !v.2.is_finite()) {
                         continue;
                     }
+                    // Lo que se sale por arriba o por abajo se corta en la caja.
+                    if e4.iter().all(|v| v.2 > 1.0) || e4.iter().all(|v| v.2 < 0.0) || e4.iter().any(|v| !(-0.001..=1.001).contains(&v.0) || !(-0.001..=1.001).contains(&v.1)) {
+                        continue;
+                    }
+                    e4.iter_mut().for_each(|v| v.2 = v.2.clamp(0.0, 1.0));
                     let m = e4.iter().fold((0.0, 0.0, 0.0), |s, q| (s.0 + q.0 / 4.0, s.1 + q.1 / 4.0, s.2 + q.2 / 4.0));
                     // Luz según hacia dónde mira la cara, para que se lea el relieve.
                     let (a, b) = ((e4[2].0 - e4[0].0, e4[2].1 - e4[0].1, e4[2].2 - e4[0].2), (e4[3].0 - e4[1].0, e4[3].1 - e4[1].1, e4[3].2 - e4[1].2));
@@ -1309,7 +1809,13 @@ impl Fig {
                     let k = if c.color.is_some() { *col } else { mapa(self.mapa, m.2) };
                     let k = mezcla(mezcla(k, [0; 3], (1.0 - luz) * 0.42), [255; 3], (luz - 0.72).max(0.0) * 0.35);
                     let pts = e4.iter().map(|q| at(q.0, q.1, q.2)).collect();
-                    caras.push((pr(m.0, m.1, m.2).2, P::Path { pts, closed: true, stroke: Some((mezcla(k, [0; 3], 0.18), 0.06)), fill: Some(k), dash: vec![] }));
+                    let (linea, fondo) = match c.malla {
+                        2 => (Some((k, 0.16 + g * 0.2)), None),
+                        1 => (None, Some(k)),
+                        _ if n == 0 => (None, Some(k)),
+                        _ => (Some((mezcla(k, [0; 3], 0.18), 0.06)), Some(k)),
+                    };
+                    caras.push((pr(m.0, m.1, m.2).2, P::Path { pts, closed: true, stroke: linea, fill: fondo, dash: vec![] }));
                 }
             }
         }
@@ -1348,7 +1854,7 @@ impl Fig {
         }
         let q = at(e.0, e.1, 1.0);
         num(p, (q.0, q.1 - z), llano(&self.ejes[2]), 1.1, t.texto);
-        if v.iter().any(|(c, _, d)| matches!(d, Hecha::Malla { .. } | Hecha::Malla3 { .. }) && c.color.is_none()) {
+        if v.iter().any(|(c, _, d)| matches!(d, Hecha::Malla { .. } | Hecha::Malla3 { .. } | Hecha::Caras3(_)) && c.color.is_none()) {
             barra(p, self.mapa, [w - 6.0 - z * 3.0, sup + 4.0, 2.6, (h - sup - 14.0).max(8.0)], (z0, z1), t);
         }
     }
@@ -1383,6 +1889,10 @@ impl Tema {
             letra,
         }
     }
+}
+/// Tinta que se lee sobre un color.
+fn sobre(c: C) -> C {
+    if f64::from(c[0]) * 0.3 + f64::from(c[1]) * 0.59 + f64::from(c[2]) * 0.11 > 140.0 { [25; 3] } else { [245; 3] }
 }
 /// Reparte varias series de barras: juntas en cada grupo o una encima de otra.
 fn agrupa(v: &mut [(&Capa, C, Hecha)], apila: bool) {
@@ -1607,6 +2117,12 @@ mod pruebas {
         Capa { tipo: t, a: a.into(), b: b.into(), ..Capa::default() }
     }
     #[test]
+    fn la_leyenda_se_lee() {
+        assert_eq!(llano("a\\sin(x)+\\frac{x}{3}"), "asin(x)+x/3");
+        assert_eq!(llano("\\frac{x^2+1}{\\sqrt{x}}-2"), "(x²+1)/(√(x))-2");
+        assert_eq!(llano("e^{-x}"), "e^-x");
+    }
+    #[test]
     fn todos_los_tipos_dibujan() {
         let h = Hoja::new();
         for t in Tipo::TODOS {
@@ -1624,10 +2140,16 @@ mod pruebas {
                 Tipo::Violin | Tipo::Densidad => ("{1;2;2;3;3;3;4;9}", ""),
                 Tipo::Curva3 => ("\\cos t", "\\sin t"),
                 Tipo::Superficie3 => ("\\cos u\\cdot v", "\\sin u\\cdot v"),
+                Tipo::Sucesion => ("\\frac{1}{n+1}", ""),
+                Tipo::Solucion => ("x-y", ""),
+                Tipo::Acumulada => ("{1;2;2;3;3;3;4;9}", ""),
+                Tipo::Implicita3 => ("x^{2}+y^{2}+z^{2}=9", ""),
+                Tipo::Campo3 => ("-y", "x"),
+                Tipo::CalorDatos | Tipo::SuperficieDatos => ("{1;1;2;2}", "{1;2;1;2}"),
                 _ => ("", "{1;4;2;5}"),
             };
             let mut f = Fig::de(t);
-            f.capas = vec![Capa { c: match t { Tipo::Puntos3 => "{1;2;3;4}", Tipo::Curva3 => "t", Tipo::Superficie3 => "v", _ => "" }.into(), ..capa(t, a, b) }];
+            f.capas = vec![Capa { c: match t { Tipo::Puntos3 => "{1;2;3;4}", Tipo::Curva3 => "t", Tipo::Superficie3 => "v", Tipo::Campo3 => "1", Tipo::CalorDatos | Tipo::SuperficieDatos | Tipo::Banda | Tipo::Velas => "{3;6;4;7}", _ => "" }.into(), d: "{0;1;1;2}".into(), e: "{2;3;1;6}".into(), ..capa(t, a, b) }];
             if t == Tipo::Puntos3 {
                 f.capas[0].a = "{1;2;3;4}".into();
             }
@@ -1646,6 +2168,59 @@ mod pruebas {
             let fuera = r.prims.iter().any(|p| matches!(p, P::Path { pts, .. } if pts.iter().any(|q| !q.0.is_finite() || !q.1.is_finite())));
             assert!(!fuera, "{t:?} con puntos no finitos");
         }
+    }
+    /// Una tabla de ejemplo: cuatro ventas de dos zonas en dos meses.
+    fn tabla(s: &str) -> Option<Serie> {
+        let zona = std::sync::Arc::new(vec!["Norte".to_string(), "Sur".to_string()]);
+        let en = |m, d| datos::dias(2025, m, d);
+        match s {
+            "t!Zona" | "Zona" => Some(Serie { v: vec![1.0, 2.0, 1.0, 2.0], textos: Some(zona), fecha: false }),
+            "t!Fecha" => Some(Serie { v: vec![en(1, 5), en(1, 9), en(1, 20), en(2, 3)], textos: None, fecha: true }),
+            "t!Venta" => Some(vec![10.0, 20.0, 30.0, 40.0].into()),
+            _ => None,
+        }
+    }
+    #[test]
+    fn filtros_grupos_y_resumenes() {
+        let h = Hoja::new();
+        let c = Capa { a: "t!Fecha".into(), b: "t!Venta".into(), ..capa(Tipo::Barras, "", "") };
+        let ve = |c: Capa| {
+            let f = Fig { capas: vec![c], ..Fig::default() };
+            let (s, v, e) = mas::despliega(&f, &h, &tabla);
+            let en = |k: &str| k.strip_prefix('\u{1}').and_then(|k| s.get(k.parse::<usize>().unwrap())).map(|s| s.v.clone()).unwrap_or_default();
+            (v.iter().map(|c| (c.1.nombre.clone(), en(&c.1.a), en(&c.1.b))).collect::<Vec<_>>(), e.fecha, f.pinta(120.0, 80.0, &h, &tabla))
+        };
+        let (v, fecha, r) = ve(Capa { resumen: 1, cada: 3, ..c.clone() });
+        assert!(fecha && r.errors.is_empty(), "{:?}", r.errors);
+        assert_eq!(v, [(String::new(), vec![datos::dias(2025, 1, 1), datos::dias(2025, 2, 1)], vec![60.0, 40.0])]);
+        let (v, ..) = ve(Capa { grupo: "t!Zona".into(), ..c.clone() });
+        assert_eq!(v.iter().map(|v| (v.0.as_str(), v.2.clone())).collect::<Vec<_>>(), [("Norte", vec![10.0, 30.0]), ("Sur", vec![20.0, 40.0])]);
+        let (v, ..) = ve(Capa { filtro: "Zona = sur y Venta > 25".into(), ..c.clone() });
+        assert_eq!(v[0].2, [40.0]);
+        let (_, _, r) = ve(Capa { filtro: "Nada = 3".into(), ..c.clone() });
+        assert_eq!(r.errors, ["No está la columna «Nada»"]);
+        let (_, _, r) = ve(Capa { b: "[t!Venta]*2+1".into(), a: String::new(), ..c });
+        assert!(r.errors.is_empty() && r.puntos.iter().any(|p| p.1.ends_with("81")), "{:?} {:?}", r.errors, r.puntos);
+    }
+    #[test]
+    fn muchos_datos_se_dibujan_enteros_y_ligeros() {
+        let v: Vec<f64> = (0..200_000).map(|i| if i == 123_456 { 50.0 } else { f64::from(i % 7) }).collect();
+        let f = Fig { capas: vec![capa(Tipo::Linea, "", "todo")], ..Fig::default() };
+        let r = f.pinta(120.0, 80.0, &Hoja::new(), &|s| (s == "todo").then(|| v.clone().into()));
+        let n: usize = r.prims.iter().map(|p| if let P::Path { pts, .. } = p { pts.len() } else { 1 }).sum();
+        assert!(n < 9000 && r.range[3] > 50.0, "{n} {:?}", r.range);
+        // El pico suelto se ve aunque haya mil datos por milímetro.
+        let alto = r.prims.iter().filter_map(|p| if let P::Path { pts, .. } = p { Some(pts) } else { None }).flatten().map(|q| q.1).fold(99.0, f64::min);
+        assert!(alto < r.viewport[1] + r.viewport[3] * 0.12);
+    }
+    #[test]
+    fn solucion_y_superficie_exactas() {
+        let q = mas::integra(&|_, y| y, (0.0, 1.0), [-1.0, 1.0], 10.0);
+        assert!((q.last().unwrap().1 - std::f64::consts::E).abs() < 1e-9 && (q[0].1 - (-1f64).exp()).abs() < 1e-9);
+        let c = mas::isosuperficie(&|q| q.iter().map(|x| x * x).sum::<f64>() - 1.0, [[-1.5, 1.5]; 3], 20);
+        assert!(c.len() > 500 && c.iter().flatten().all(|p| (p.iter().map(|x| x * x).sum::<f64>().sqrt() - 1.0).abs() < 0.01));
+        let (v, p) = mas::marcas_fecha([datos::dias(2023, 1, 15), datos::dias(2024, 1, 15)], 6.0);
+        assert_eq!((v.len(), mas::cifra_fecha(v[0], p)), (4, "04/2023".to_string()));
     }
     #[test]
     fn asintota_cortada() {

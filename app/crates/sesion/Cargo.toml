@@ -1,0 +1,23 @@
+[package]
+name = "sesion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sesiones compartidas por enlace, cifradas de extremo a extremo"
+
+[lints]
+workspace = true
+
+[dependencies]
+iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
+n0-future = "0.3"
+tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
+bytes = "1"
+base64 = { workspace = true }
+flate2 = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "time", "net"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4"

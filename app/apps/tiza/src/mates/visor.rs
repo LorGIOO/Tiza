@@ -18,8 +18,8 @@ pub(crate) fn familia(k: Tipo) -> FontFamily {
     )
 }
 
-/// Tipos instalados en el sistema: nunca se distribuyen con la app. Si falta alguno se usan los
-/// de la interfaz.
+/// En Windows, los tipos instalados en el sistema, que nunca se distribuyen con la app. En los
+/// demás, unos libres de aspecto parecido.
 fn sistema() -> &'static [(&'static str, u32, Vec<u8>)] {
     static F: OnceLock<Vec<(&'static str, u32, Vec<u8>)>> = OnceLock::new();
     F.get_or_init(|| {
@@ -40,6 +40,17 @@ fn sistema() -> &'static [(&'static str, u32, Vec<u8>)] {
                     v.push((n, i, b));
                 }
             }
+        }
+        #[cfg(not(windows))]
+        for (n, b) in [
+            ("fm_r", &include_bytes!("../../../../assets/fonts/texgyretermes-regular.otf")[..]),
+            ("fm_i", include_bytes!("../../../../assets/fonts/texgyretermes-italic.otf")),
+            ("fm_b", include_bytes!("../../../../assets/fonts/texgyretermes-bold.otf")),
+            ("fm_math", include_bytes!("../../../../assets/fonts/latinmodern-math.otf")),
+            ("fm_sans", include_bytes!("../../../../assets/fonts/texgyreheros-regular.otf")),
+            ("fm_mono", include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
+        ] {
+            v.push((n, 0, b.to_vec()));
         }
         v
     })

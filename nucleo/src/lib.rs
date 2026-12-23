@@ -17,7 +17,7 @@ pub mod unidades;
 pub use expr::{E, Op, R};
 pub use hoja::{Formato, Hoja, Pide, Salida, Tipo};
 pub use python::es_bloque;
-pub use tex::Modo;
+pub use tex::{Miles, Modo};
 
 #[cfg(test)]
 mod pruebas;

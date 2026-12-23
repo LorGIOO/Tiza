@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -11,6 +11,8 @@ rust-version = "1.95"
 [workspace.dependencies]
 strix-calc = { path = "crates/calc" }
 strix-plot = { path = "crates/plot" }
+datos = { path = "crates/datos" }
+sesion = { path = "crates/sesion" }
 nucleo = { path = "../nucleo" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -40,6 +42,14 @@ opt-level = 3
 lto = "thin"
 codegen-units = 16
 debug = 0
+
+# La de la web: lo primero es que se descargue pronto.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
 
 [patch.crates-io]
 ecolor = { path = "../egui-6d518fc799681571963842f95b55a6b68431b15a/crates/ecolor" }

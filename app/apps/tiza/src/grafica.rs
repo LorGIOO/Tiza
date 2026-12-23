@@ -3,7 +3,7 @@ use crate::kit;
 use crate::mates::{l, visor};
 use crate::theme::{self, Tokens};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
-use strix_plot::fig::{Capa, Fig, PALETA, Tipo};
+use strix_plot::fig::{Apunte, Capa, Fig, PALETA, Tipo};
 use strix_plot::{PlotAnchor, PlotPrim, PlotRendered};
 
 fn rgb(c: [u8; 3]) -> Color32 {
@@ -82,6 +82,18 @@ pub(crate) fn rastro(p: &Painter, r: Rect, g: &PlotRendered, q: Pos2, t: &Tokens
     let (sx, sy) = (r.width() / g.size.0 as f32, r.height() / g.size.1 as f32);
     let [vx, vy, vw, vh] = g.viewport.map(|x| x as f32);
     let marco = Rect::from_min_size(r.min + vec2(vx * sx, vy * sy), vec2(vw * sx, vh * sy));
+    // Un dato que se tiene casi debajo se lee entero.
+    let cerca = g.puntos.iter().map(|c| (r.min + vec2(c.0.0 as f32 * sx, c.0.1 as f32 * sy), &c.1)).map(|c| (c.0.distance(q), c)).filter(|c| c.0 < 14.0).min_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((_, (o, s))) = cerca {
+        let gal = p.layout(s.clone(), theme::regular(12.0), t.text, 260.0);
+        let tam = gal.size() + vec2(18.0, 11.0);
+        let zona = r.intersect(p.clip_rect());
+        let caja = Rect::from_min_size(pos2(if o.x + 14.0 + tam.x > zona.max.x { o.x - 14.0 - tam.x } else { o.x + 14.0 }, (o.y - tam.y - 6.0).max(zona.min.y + 2.0)), tam);
+        p.circle_stroke(o, 5.0, Stroke::new(1.6, t.text));
+        p.rect(caja, 6.0, t.menu, Stroke::new(1.0, t.border), StrokeKind::Inside);
+        p.galley(caja.min + vec2(9.0, 5.5), gal, t.text);
+        return;
+    }
     if g.curvas.is_empty() || !marco.contains(q) {
         return;
     }
@@ -108,7 +120,7 @@ pub(crate) fn rastro(p: &Painter, r: Rect, g: &PlotRendered, q: Pos2, t: &Tokens
     let corto = |x: f64, d: f64| strix_plot::fig::cifra(if d > 0.0 && d.is_finite() { let e = 10f64.powi(3 - d.log10().floor() as i32); (x * e).round() / e } else { x });
     p.line_segment([pos2(q.x, marco.min.y), pos2(q.x, marco.max.y)], Stroke::new(1.0, t.text_dim.gamma_multiply(0.6)));
     let f = theme::regular(12.0);
-    let mut filas = vec![(None, p.layout_no_wrap(format!("x = {}", corto(x, x1 - x0)), f.clone(), t.text_dim))];
+    let mut filas = vec![(None, p.layout_no_wrap(if g.fecha { datos::fecha(x) } else { format!("x = {}", corto(x, x1 - x0)) }, f.clone(), t.text_dim))];
     for (c, y, h) in &v {
         p.circle(*h, 4.0, *c, Stroke::new(1.5, t.menu));
         filas.push((Some(*c), p.layout_no_wrap(corto(*y, (y1 - y0).abs()), f.clone(), t.text)));
@@ -133,8 +145,21 @@ pub(crate) fn rastro(p: &Painter, r: Rect, g: &PlotRendered, q: Pos2, t: &Tokens
 pub(crate) struct Panel {
     abre: Option<usize>,
     parte: u8,
+    /// Gráfico que se está viendo: con otro, se empieza por su primera serie.
+    de: u64,
+    /// La primera casilla de la serie abierta toma el teclado en cuanto se dibuja.
+    pub foco: bool,
+    /// Lo que han pedido sus botones y no puede hacer el panel solo.
+    pub pide: Option<Pide>,
+    /// Variable que va y viene sola, y si ahora sube.
+    anima: Option<(String, bool)>,
+    /// Serie con los ajustes de sus filas a la vista.
+    filas: bool,
 }
-fn nombre(t: Tipo) -> &'static str {
+pub(crate) enum Pide {
+    Archivo,
+}
+pub(crate) fn nombre(t: Tipo) -> &'static str {
     match t {
         Tipo::Funcion => l("Función", "Function"),
         Tipo::Parametrica => l("Paramétrica", "Parametric"),
@@ -165,6 +190,18 @@ fn nombre(t: Tipo) -> &'static str {
         Tipo::Campo => l("Vectores", "Vectors"),
         Tipo::Corriente => l("Corrientes", "Streamlines"),
         Tipo::Pendientes => l("Pendientes", "Slope field"),
+        Tipo::Sucesion => l("Sucesión", "Sequence"),
+        Tipo::Solucion => l("Ecuación diferencial", "Differential equation"),
+        Tipo::Banda => l("Banda", "Band"),
+        Tipo::Velas => l("Velas", "Candlestick"),
+        Tipo::Cascada => l("Cascada", "Waterfall"),
+        Tipo::Acumulada => l("Acumulada", "Cumulative"),
+        Tipo::Histo2 => l("Histograma 2D", "2D histogram"),
+        Tipo::CalorDatos => l("Calor de datos", "Data heat map"),
+        Tipo::SuperficieDatos => l("Superficie de datos", "Data surface"),
+        Tipo::Radar => l("Radar", "Radar"),
+        Tipo::Implicita3 => l("Ecuación 3D", "3D equation"),
+        Tipo::Campo3 => l("Vectores 3D", "3D vectors"),
     }
 }
 /// Dibujo pequeño de cada tipo de gráfico.
@@ -295,6 +332,75 @@ fn dibujo(p: &Painter, r: Rect, t: Tipo, c: Color32) {
                 p.circle_filled(q(x, y), 2.1, c);
             }
         }
+        Tipo::Sucesion => (0..7).for_each(|i| {
+            let x = i as f32;
+            p.circle_filled(q(0.06 + x * 0.147, 0.12 + 0.78 / (1.0 + x * 0.7)), 2.2, c);
+        }),
+        Tipo::Solucion => {
+            for i in 0..9 {
+                let o = q(0.15 + (i % 3) as f32 * 0.35, 0.18 + (i / 3) as f32 * 0.32);
+                let d = egui::Vec2::angled(0.5 - (i % 3) as f32 * 0.5) * 3.0;
+                p.line_segment([o - d, o + d], Stroke::new(1.0, c.gamma_multiply(0.6)));
+            }
+            p.add(Shape::line(cur(&|u| (u, 0.12 + 0.8 * u * u * (1.5 - 0.5 * u)), 16), s));
+        }
+        Tipo::Banda => {
+            let (a, b) = (|u: f32| 0.25 + 0.25 * (u * 4.0).sin(), |u: f32| 0.62 + 0.25 * (u * 4.0).sin());
+            for i in 0..10 {
+                let (u, v) = (i as f32 / 10.0, (i + 1) as f32 / 10.0);
+                p.add(Shape::convex_polygon(vec![q(u, a(u)), q(u, b(u)), q(v, b(v)), q(v, a(v))], c.gamma_multiply(0.35), Stroke::NONE));
+            }
+            p.add(Shape::line(cur(&|u| (u, a(u)), 14), Stroke::new(1.3, c)));
+            p.add(Shape::line(cur(&|u| (u, b(u)), 14), Stroke::new(1.3, c)));
+        }
+        Tipo::Velas => [(0.14, 0.2, 0.55, true), (0.38, 0.4, 0.75, false), (0.62, 0.3, 0.6, true), (0.86, 0.5, 0.88, false)].iter().for_each(|a| {
+            p.line_segment([q(a.0, a.1 - 0.15), q(a.0, a.2 + 0.1)], Stroke::new(1.2, c));
+            let z = Rect::from_two_pos(q(a.0 - 0.07, a.1), q(a.0 + 0.07, a.2));
+            p.rect(z, 0.0, if a.3 { c } else { Tokens::get(p.ctx()).input }, Stroke::new(1.2, c), StrokeKind::Inside);
+        }),
+        Tipo::Cascada => [(0.04, 0.05, 0.45), (0.28, 0.45, 0.85), (0.52, 0.55, 0.85), (0.76, 0.55, 0.7)].iter().for_each(|a| {
+            p.rect_filled(Rect::from_two_pos(q(a.0, a.1), q(a.0 + 0.2, a.2)), 1.0, c);
+        }),
+        Tipo::Acumulada => {
+            p.add(Shape::line(cur(&|u| (u, 0.06 + 0.86 / (1.0 + (-(u - 0.45) * 11.0).exp())), 24), s));
+        }
+        Tipo::Histo2 | Tipo::CalorDatos => (0..20).for_each(|i| {
+            let (x, y) = ((i % 5) as f32, (i / 5) as f32);
+            let k = ((i * 7 + 3) % 11) as f32 / 11.0;
+            let k = if t == Tipo::Histo2 { 1.1 - (x - 2.0).hypot(y - 1.5) * 0.45 } else { k };
+            p.rect_filled(Rect::from_two_pos(q(0.02 + x * 0.195, 0.04 + y * 0.235), q(0.195 + x * 0.195, 0.255 + y * 0.235)), 1.0, c.gamma_multiply(k.clamp(0.1, 1.0)));
+        }),
+        Tipo::SuperficieDatos => {
+            let f = |a: f32, b: f32| q(0.05 + 0.62 * a + 0.28 * b, 0.1 + 0.3 * b + 0.42 * (a * 5.0 + b * 2.0).sin().abs() * 0.9);
+            for i in 0..5 {
+                let k = i as f32 / 4.0;
+                p.add(Shape::line((0..5).map(|j| f(j as f32 / 4.0, k)).collect(), Stroke::new(1.0, c)));
+                p.add(Shape::line((0..5).map(|j| f(k, j as f32 / 4.0)).collect(), Stroke::new(1.0, c)));
+            }
+            for (a, b) in [(0.0, 0.0), (0.5, 0.5), (1.0, 0.25), (0.25, 1.0)] {
+                p.circle_filled(f(a, b), 1.9, c);
+            }
+        }
+        Tipo::Radar => {
+            let en = |i: usize, k: f32| r.center() + egui::Vec2::angled((i as f32 / 5.0 - 0.25) * TAU) * r.height() * 0.5 * k;
+            p.add(Shape::closed_line((0..5).map(|i| en(i, 1.0)).collect(), Stroke::new(1.0, c.gamma_multiply(0.5))));
+            p.add(Shape::closed_line((0..5).map(|i| en(i, [0.8, 0.45, 0.9, 0.5, 0.75][i])).collect(), s));
+        }
+        Tipo::Implicita3 => {
+            let k = r.height() * 0.46;
+            p.circle_stroke(r.center(), k, s);
+            for a in [0.35, 0.8] {
+                p.add(Shape::line((0..=20).map(|i| i as f32 / 20.0 * TAU).map(|u| r.center() + vec2(k * u.cos(), k * a * 0.4 * u.sin())).collect(), Stroke::new(1.0, c.gamma_multiply(0.6))));
+            }
+        }
+        Tipo::Campo3 => {
+            for (a, b) in [((0.3, 0.3), (0.3, 0.98)), ((0.3, 0.3), (0.98, 0.18)), ((0.3, 0.3), (0.04, 0.04))] {
+                p.line_segment([q(a.0, a.1), q(b.0, b.1)], Stroke::new(1.0, c.gamma_multiply(0.6)));
+            }
+            for (x, y) in [(0.42, 0.42), (0.62, 0.35), (0.5, 0.7), (0.72, 0.62)] {
+                p.arrow(q(x, y), vec2(7.0, -5.0), Stroke::new(1.3, c));
+            }
+        }
         Tipo::Corriente => (0..4).for_each(|i| {
             let k = i as f32 * 0.23;
             p.add(Shape::line(cur(&|u| (u, 0.12 + k + 0.1 * (u * TAU * 0.8 + k * 2.0).sin()), 18), Stroke::new(1.3, c)));
@@ -312,11 +418,12 @@ pub(crate) fn tipos(ui: &mut Ui, actual: Option<Tipo>) -> Option<Tipo> {
     let mut o = None;
     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
     let w = ((ui.available_width() - 8.5) / 3.0).floor().clamp(48.0, 96.0);
-    let grupos: [(&str, &[Tipo]); 4] = [
-        (l("Funciones", "Functions"), &[Tipo::Funcion, Tipo::Parametrica, Tipo::Polar, Tipo::Implicita, Tipo::Region, Tipo::Integral, Tipo::Tangente]),
-        (l("Datos", "Data"), &[Tipo::Linea, Tipo::Puntos, Tipo::Area, Tipo::Escalon, Tipo::Tallos, Tipo::Burbujas, Tipo::Barras, Tipo::BarrasH, Tipo::Tarta, Tipo::Histograma, Tipo::Densidad, Tipo::Cajas, Tipo::Violin]),
+    let grupos: [(&str, &[Tipo]); 5] = [
+        (l("Funciones", "Functions"), &[Tipo::Funcion, Tipo::Parametrica, Tipo::Polar, Tipo::Implicita, Tipo::Region, Tipo::Integral, Tipo::Tangente, Tipo::Sucesion, Tipo::Solucion]),
+        (l("Datos", "Data"), &[Tipo::Linea, Tipo::Puntos, Tipo::Area, Tipo::Escalon, Tipo::Tallos, Tipo::Burbujas, Tipo::Barras, Tipo::BarrasH, Tipo::Tarta, Tipo::Cascada, Tipo::Radar, Tipo::Banda, Tipo::Velas]),
+        (l("Estadística", "Statistics"), &[Tipo::Histograma, Tipo::Densidad, Tipo::Acumulada, Tipo::Cajas, Tipo::Violin, Tipo::Histo2, Tipo::CalorDatos]),
         (l("Campos", "Fields"), &[Tipo::Contorno, Tipo::Calor, Tipo::Campo, Tipo::Corriente, Tipo::Pendientes]),
-        (l("Tres dimensiones", "Three dimensions"), &[Tipo::Superficie, Tipo::Superficie3, Tipo::Curva3, Tipo::Puntos3]),
+        (l("Tres dimensiones", "Three dimensions"), &[Tipo::Superficie, Tipo::Superficie3, Tipo::Implicita3, Tipo::Curva3, Tipo::Campo3, Tipo::Puntos3, Tipo::SuperficieDatos]),
     ];
     for (s, v) in grupos {
         kit::rotulo(ui, s);
@@ -346,10 +453,13 @@ fn cifra(ui: &mut Ui, v: &mut f64, paso: f64) -> bool {
     ui.add(egui::DragValue::new(v).speed(paso).max_decimals(4)).changed()
 }
 /// Campo donde se escribe una expresión en LaTeX. Debajo se ve cómo queda.
-fn expresion(ui: &mut Ui, s: &mut String, rotulo: &str, ejemplo: &str) {
+fn expresion(ui: &mut Ui, s: &mut String, rotulo: &str, ejemplo: &str, foco: &mut bool) {
     let t = Tokens::get(ui.ctx());
     ui.label(egui::RichText::new(rotulo).font(theme::regular(11.5)).color(t.text_dim));
-    ui.add(egui::TextEdit::singleline(s).font(theme::mono(12.5)).hint_text(egui::RichText::new(ejemplo).font(theme::mono(12.5)).color(t.text_disabled)).desired_width(f32::INFINITY));
+    let e = kit::campo(ui, ("campo", rotulo), s, ejemplo, true, 0.0);
+    if std::mem::take(foco) {
+        e.request_focus();
+    }
     if !s.trim().is_empty() {
         let b = crate::formula::linea(ui.ctx(), &crate::formula::arregla(s), 15.0, t.text);
         let k = (ui.available_width() / b.w.max(1.0)).min(1.0);
@@ -358,22 +468,27 @@ fn expresion(ui: &mut Ui, s: &mut String, rotulo: &str, ejemplo: &str) {
     }
 }
 /// Campo de datos: un rango de una hoja o una lista.
-fn datos(ui: &mut Ui, s: &mut String, rotulo: &str, ejemplo: &str, hojas: &[String]) {
+fn datos(ui: &mut Ui, s: &mut String, rotulo: &str, ejemplo: &str, hojas: &[String], foco: &mut bool) {
     let t = Tokens::get(ui.ctx());
     ui.label(egui::RichText::new(rotulo).font(theme::regular(11.5)).color(t.text_dim));
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
         let w = ui.available_width() - if hojas.is_empty() { 0.0 } else { 28.0 };
-        ui.add(egui::TextEdit::singleline(s).font(theme::mono(12.5)).hint_text(egui::RichText::new(ejemplo).font(theme::mono(12.5)).color(t.text_disabled)).desired_width(w - 10.0));
+        let e = kit::campo(ui, ("campo", rotulo), s, ejemplo, true, w);
+        if std::mem::take(foco) {
+            e.request_focus();
+        }
         if !hojas.is_empty() {
-            let b = kit::boton(ui, "hoja", l("Tomar de una hoja", "Take from a sheet"), false, 24.0);
+            let b = kit::boton(ui, "hoja", l("Columnas de hojas y archivos", "Columns of sheets and files"), false, 24.0);
             egui::Popup::menu(&b).show(|ui| {
-                for h in hojas {
-                    if kit::texto(ui, h, s == h, 150.0).clicked() {
-                        *s = h.clone();
-                        ui.close();
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for h in hojas {
+                        if kit::texto(ui, h, s == h, 210.0).clicked() {
+                            *s = h.clone();
+                            ui.close();
+                        }
                     }
-                }
+                });
             });
         }
     });
@@ -382,27 +497,45 @@ fn casilla(ui: &mut Ui, s: &str, v: &mut bool) {
     kit::fila(ui, s, |ui| kit::interruptor(ui, v, s));
 }
 impl Panel {
+    /// Serie que se está ajustando.
+    pub fn abierta(&self) -> usize {
+        self.abre.unwrap_or(0)
+    }
+    pub fn ve_apuntes(&mut self) {
+        self.parte = 3;
+    }
+    /// Hay una variable moviéndose sola.
+    pub fn anima(&self) -> bool {
+        self.anima.is_some()
+    }
     /// Todo lo que se puede cambiar de un gráfico. `true` si algo ha cambiado.
-    pub fn muestra(&mut self, ui: &mut Ui, f: &mut Fig, errores: &[String], hojas: &[String], libres: &[String]) -> bool {
+    pub fn muestra(&mut self, ui: &mut Ui, id: u64, f: &mut Fig, errores: &[String], hojas: &[String], libres: &[String]) -> bool {
         let t = Tokens::get(ui.ctx());
+        if self.de != id {
+            (self.de, self.abre, self.parte) = (id, None, 0);
+        }
         let antes = f.clone();
         if f.capas.is_empty() {
             if let Some(k) = tipos(ui, None) {
                 *f = Fig { titulo: f.titulo.clone(), ..Fig::de(k) };
-                self.abre = Some(0);
+                (self.abre, self.foco) = (Some(0), true);
             }
             return *f != antes;
         }
-        kit::opciones(ui, &mut self.parte, &[(0, l("Series", "Series")), (1, l("Ejes", "Axes")), (2, l("Aspecto", "Look"))]);
+        kit::opciones(ui, &mut self.parte, &[(0, l("Series", "Series")), (1, l("Ejes", "Axes")), (2, l("Aspecto", "Look")), (3, l("Marcas", "Marks"))]);
         ui.add_space(3.0);
-        for e in errores.iter().filter(|e| !e.is_empty()).take(3) {
-            ui.label(egui::RichText::new(e).font(theme::regular(11.5)).color(crate::mates::ERROR));
-        }
-        match self.parte {
+        ui.push_id(("fig", id, self.parte), |ui| match self.parte {
             0 => self.series(ui, f, hojas, libres, &t),
             1 => ejes(ui, f),
+            3 => apuntes(ui, f, &t),
             _ => aspecto(ui, f, &t),
-        }
+        });
+        // Debajo, para que lo de arriba no salte mientras se escribe algo a medias.
+        ui.scope(|ui| {
+            for e in errores.iter().filter(|e| !e.is_empty()).take(3) {
+                ui.label(egui::RichText::new(e).font(theme::regular(11.5)).color(crate::mates::ERROR));
+            }
+        });
         *f != antes
     }
     fn series(&mut self, ui: &mut Ui, f: &mut Fig, hojas: &[String], libres: &[String], t: &Tokens) {
@@ -433,13 +566,14 @@ impl Panel {
                     }
                 });
                 if abierta {
-                    capa(ui, c, hojas, &mut prepara, t);
+                    ui.push_id(("serie", i), |ui| capa(ui, c, hojas, &mut prepara, t, &mut self.foco, &mut self.pide, &mut self.filas));
                 }
             });
             ui.add_space(2.0);
         }
         if let Some(k) = prepara {
             f.prepara(k);
+            self.foco = true;
         }
         if let Some(i) = quita {
             f.capas.remove(i);
@@ -462,7 +596,7 @@ impl Panel {
         });
         if let Some(k) = nueva {
             f.capas.push(Capa { tipo: k, ..Capa::default() });
-            self.abre = Some(f.capas.len() - 1);
+            (self.abre, self.foco) = (Some(f.capas.len() - 1), true);
         }
         // Variables sin valor: cada una con su deslizador.
         for s in libres {
@@ -474,9 +608,26 @@ impl Panel {
         if !f.params.is_empty() {
             kit::rotulo(ui, l("Variables", "Variables"));
         }
+        if self.anima.as_ref().is_some_and(|a| f.params.iter().all(|p| p.0 != a.0)) {
+            self.anima = None;
+        }
         for (s, v, a, b) in &mut f.params {
+            if let Some((n, sube)) = &mut self.anima && n == s {
+                // Va y viene entre sus topes en unos cuatro segundos.
+                let d = (*b - *a) * f64::from(ui.input(|i| i.stable_dt).min(0.1)) / 4.0;
+                *v += if *sube { d } else { -d };
+                if *v >= *b || *v <= *a {
+                    *sube = *v <= *a;
+                    *v = v.clamp(a.min(*b), b.max(*a));
+                }
+                ui.ctx().request_repaint();
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
+                let va = self.anima.as_ref().is_some_and(|x| x.0 == *s);
+                if kit::boton(ui, if va { "para" } else { "anima" }, if va { l("Parar", "Stop") } else { l("Mover sola", "Animate") }, va, 21.0).clicked() {
+                    self.anima = (!va).then(|| (s.clone(), true));
+                }
                 ui.label(egui::RichText::new(s.as_str()).font(theme::medium(13.0)));
                 cifra(ui, v, 0.02);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -490,7 +641,7 @@ impl Panel {
         }
     }
 }
-fn capa(ui: &mut Ui, c: &mut Capa, hojas: &[String], prepara: &mut Option<Tipo>, t: &Tokens) {
+fn capa(ui: &mut Ui, c: &mut Capa, hojas: &[String], prepara: &mut Option<Tipo>, t: &Tokens, foco: &mut bool, pide: &mut Option<Pide>, filas: &mut bool) {
     let b = kit::desplegable(ui, nombre(c.tipo), ui.available_width());
     egui::Popup::menu(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(270.0);
@@ -502,64 +653,95 @@ fn capa(ui: &mut Ui, c: &mut Capa, hojas: &[String], prepara: &mut Option<Tipo>,
             }
         });
     });
-    let xy = |ui: &mut Ui, c: &mut Capa| {
-        datos(ui, &mut c.a, l("x  (en blanco: 1, 2, 3…)", "x  (blank: 1, 2, 3…)"), "1; 2; 3", hojas);
-        datos(ui, &mut c.b, "y", "4; 7; 5", hojas);
+    let xy = |ui: &mut Ui, c: &mut Capa, foco: &mut bool| {
+        datos(ui, &mut c.a, l("x  (en blanco: 1, 2, 3…)", "x  (blank: 1, 2, 3…)"), "1; 2; 3", hojas, foco);
+        datos(ui, &mut c.b, "y", "4; 7; 5", hojas, foco);
     };
+    if c.tipo.datos() && kit::texto(ui, l("Conectar Excel, CSV o base de datos…", "Connect Excel, CSV or database…"), false, ui.available_width()).clicked() {
+        *pide = Some(Pide::Archivo);
+    }
     match c.tipo {
+        Tipo::Radar => {
+            datos(ui, &mut c.a, l("Nombres", "Names"), l("Coste; Plazo; Calidad", "Cost; Time; Quality"), hojas, foco);
+            datos(ui, &mut c.b, l("Valores", "Values"), "4; 3; 5", hojas, foco);
+        }
+        Tipo::Banda => {
+            datos(ui, &mut c.a, l("x  (en blanco: 1, 2, 3…)", "x  (blank: 1, 2, 3…)"), "1; 2; 3", hojas, foco);
+            datos(ui, &mut c.b, l("Límite inferior", "Lower limit"), "2; 3; 3", hojas, foco);
+            datos(ui, &mut c.c, l("Límite superior", "Upper limit"), "5; 6; 8", hojas, foco);
+        }
+        Tipo::Velas => {
+            datos(ui, &mut c.a, l("Fecha o x", "Date or x"), "", hojas, foco);
+            datos(ui, &mut c.b, l("Apertura", "Open"), "", hojas, foco);
+            datos(ui, &mut c.c, l("Máximo", "High"), "", hojas, foco);
+            datos(ui, &mut c.d, l("Mínimo", "Low"), "", hojas, foco);
+            datos(ui, &mut c.e, l("Cierre", "Close"), "", hojas, foco);
+        }
+        Tipo::CalorDatos | Tipo::SuperficieDatos => {
+            datos(ui, &mut c.a, "x", "1; 1; 2; 2", hojas, foco);
+            datos(ui, &mut c.b, "y", "1; 2; 1; 2", hojas, foco);
+            datos(ui, &mut c.c, "z", "3; 5; 4; 8", hojas, foco);
+        }
+        Tipo::Campo3 => {
+            expresion(ui, &mut c.a, "P(x, y, z)", "-y", foco);
+            expresion(ui, &mut c.b, "Q(x, y, z)", "x", foco);
+            expresion(ui, &mut c.c, "R(x, y, z)", "\\frac{z}{2}", foco);
+        }
         Tipo::Tarta => {
-            datos(ui, &mut c.a, l("Nombres", "Names"), l("Norte; Sur; Este", "North; South; East"), &[]);
-            datos(ui, &mut c.b, l("Valores", "Values"), "12; 30; 8", hojas);
+            datos(ui, &mut c.a, l("Nombres", "Names"), l("Norte; Sur; Este", "North; South; East"), hojas, foco);
+            datos(ui, &mut c.b, l("Valores", "Values"), "12; 30; 8", hojas, foco);
             kit::fila(ui, l("Hueco central", "Centre hole"), |ui| kit::desliza(ui, &mut c.relleno, 0.0..=0.8, 110.0));
         }
         Tipo::Burbujas => {
-            xy(ui, c);
-            datos(ui, &mut c.c, l("Tamaño", "Size"), "1; 4; 2", hojas);
+            xy(ui, c, foco);
+            datos(ui, &mut c.c, l("Tamaño", "Size"), "1; 4; 2", hojas, foco);
         }
         Tipo::Puntos3 => {
-            datos(ui, &mut c.a, "x", "1; 2; 3", hojas);
-            datos(ui, &mut c.b, "y", "4; 7; 5", hojas);
-            datos(ui, &mut c.c, "z", "2; 3; 1", hojas);
+            datos(ui, &mut c.a, "x", "1; 2; 3", hojas, foco);
+            datos(ui, &mut c.b, "y", "4; 7; 5", hojas, foco);
+            datos(ui, &mut c.c, "z", "2; 3; 1", hojas, foco);
         }
         k if k.una() => {
-            datos(ui, &mut c.a, l("Datos", "Data"), "2; 3; 3; 5; 8", hojas);
+            datos(ui, &mut c.a, l("Datos", "Data"), "2; 3; 3; 5; 8", hojas, foco);
             if matches!(k, Tipo::Cajas | Tipo::Violin) {
                 ui.label(egui::RichText::new(l("Varios grupos: {1;2;3}; {4;5;6}", "Several groups: {1;2;3}; {4;5;6}")).font(theme::regular(11.0)).color(t.text_dim));
             }
         }
-        k if k.datos() => xy(ui, c),
+        k if k.datos() => xy(ui, c, foco),
         Tipo::Parametrica => {
-            expresion(ui, &mut c.a, "x(t)", "\\cos t");
-            expresion(ui, &mut c.b, "y(t)", "\\sin 2t");
+            expresion(ui, &mut c.a, "x(t)", "\\cos t", foco);
+            expresion(ui, &mut c.b, "y(t)", "\\sin 2t", foco);
         }
         Tipo::Curva3 => {
-            expresion(ui, &mut c.a, "x(t)", "\\cos t");
-            expresion(ui, &mut c.b, "y(t)", "\\sin t");
-            expresion(ui, &mut c.c, "z(t)", "\\frac{t}{4}");
+            expresion(ui, &mut c.a, "x(t)", "\\cos t", foco);
+            expresion(ui, &mut c.b, "y(t)", "\\sin t", foco);
+            expresion(ui, &mut c.c, "z(t)", "\\frac{t}{4}", foco);
         }
         Tipo::Superficie3 => {
-            expresion(ui, &mut c.a, "x(u, v)", "(2+\\cos v)\\cos u");
-            expresion(ui, &mut c.b, "y(u, v)", "(2+\\cos v)\\sin u");
-            expresion(ui, &mut c.c, "z(u, v)", "\\sin v");
+            expresion(ui, &mut c.a, "x(u, v)", "(2+\\cos v)\\cos u", foco);
+            expresion(ui, &mut c.b, "y(u, v)", "(2+\\cos v)\\sin u", foco);
+            expresion(ui, &mut c.c, "z(u, v)", "\\sin v", foco);
         }
         Tipo::Campo | Tipo::Corriente => {
-            expresion(ui, &mut c.a, "P(x, y)", "-y");
-            expresion(ui, &mut c.b, "Q(x, y)", "x");
+            expresion(ui, &mut c.a, "P(x, y)", "-y", foco);
+            expresion(ui, &mut c.b, "Q(x, y)", "x", foco);
         }
         Tipo::Integral => {
-            expresion(ui, &mut c.a, "f(x)", "4-x^2");
-            expresion(ui, &mut c.b, l("g(x)  (en blanco: el eje)", "g(x)  (blank: the axis)"), "x");
+            expresion(ui, &mut c.a, "f(x)", "4-x^2", foco);
+            expresion(ui, &mut c.b, l("g(x)  (en blanco: el eje)", "g(x)  (blank: the axis)"), "x", foco);
         }
         k => {
             let (s, h) = match k {
                 Tipo::Polar => ("r(θ)", "2\\cos(3\\theta)"),
                 Tipo::Implicita => (l("Ecuación", "Equation"), "x^2+y^2=9"),
                 Tipo::Region => (l("Desigualdad", "Inequality"), "y < x^2"),
-                Tipo::Pendientes => ("dy/dx", "x-y"),
+                Tipo::Pendientes | Tipo::Solucion => ("dy/dx", "x-y"),
+                Tipo::Sucesion => (l("Término general a(n)", "General term a(n)"), "\\frac{n+1}{n}"),
+                Tipo::Implicita3 => (l("Ecuación", "Equation"), "x^2+y^2-z^2=1"),
                 Tipo::Funcion | Tipo::Tangente => ("f(x)", "\\frac{x^2}{4}-1"),
                 _ => ("f(x, y)", "\\sin x\\cdot\\cos y"),
             };
-            expresion(ui, &mut c.a, s, h);
+            expresion(ui, &mut c.a, s, h, foco);
         }
     }
     match c.tipo {
@@ -577,11 +759,60 @@ fn capa(ui: &mut Ui, c: &mut Capa, hojas: &[String], prepara: &mut Option<Tipo>,
                 cifra(ui, &mut c.p[0], 0.05);
             });
         }
+        Tipo::Solucion => {
+            kit::fila(ui, l("Pasa por (x, y)", "Through (x, y)"), |ui| {
+                cifra(ui, &mut c.p[1], 0.05);
+                cifra(ui, &mut c.p[0], 0.05);
+            });
+        }
         Tipo::Tangente => {
             kit::fila(ui, l("En x =", "At x ="), |ui| cifra(ui, &mut c.p[0], 0.05));
         }
         Tipo::Funcion => casilla(ui, l("Ceros, extremos y cortes", "Zeros, extrema and crossings"), &mut c.notables),
         _ => {}
+    }
+    let nivel = match c.tipo {
+        Tipo::Histograma | Tipo::Histo2 => Some(l("Clases  (0: automático)", "Bins  (0: automatic)")),
+        Tipo::Contorno => Some(l("Líneas de nivel  (0: automático)", "Contour lines  (0: automatic)")),
+        k if k.tres() && !matches!(k, Tipo::Curva3 | Tipo::Puntos3) => Some(l("Detalle  (0: automático)", "Detail  (0: automatic)")),
+        _ => None,
+    };
+    if let Some(s) = nivel {
+        kit::fila(ui, s, |ui| ui.add(egui::DragValue::new(&mut c.detalle).range(0..=200).speed(0.2)));
+    }
+    if matches!(c.tipo, Tipo::Superficie | Tipo::Superficie3 | Tipo::SuperficieDatos | Tipo::Implicita3) {
+        kit::opciones(ui, &mut c.malla, &[(0, l("Con malla", "Mesh")), (1, l("Lisa", "Smooth")), (2, l("Sólo malla", "Wire"))]);
+    }
+    if c.tipo.datos() {
+        let n = [!c.filtro.trim().is_empty(), !c.grupo.trim().is_empty(), c.resumen > 0, c.cada > 0, c.ordena, c.suaviza > 1].iter().filter(|x| **x).count();
+        let s = l("Filtrar, agrupar y resumir", "Filter, group and summarise");
+        if kit::texto(ui, &if n > 0 { format!("{s}  ({n})") } else { s.to_string() }, *filas, ui.available_width()).clicked() {
+            *filas = !*filas;
+        }
+        if *filas {
+            ui.label(egui::RichText::new(l("Sólo las filas con", "Only the rows with")).font(theme::regular(11.5)).color(t.text_dim));
+            kit::campo(ui, "filtro", &mut c.filtro, l("Zona = Norte y Ventas > 100", "Zone = North and Sales > 100"), false, 0.0);
+            datos(ui, &mut c.grupo, l("Una serie por cada valor de", "One series per value of"), "", hojas, &mut false);
+            if !c.tipo.una() {
+                kit::fila(ui, l("Misma x", "Same x"), |ui| {
+                    let v = [l("Todas las filas", "Every row"), l("Suma", "Sum"), l("Media", "Mean"), l("Cuenta", "Count"), l("Mínimo", "Minimum"), l("Máximo", "Maximum"), l("Mediana", "Median")];
+                    if let Some(i) = kit::lista(ui, v.get(usize::from(c.resumen)).copied().unwrap_or(""), 126.0, &v) {
+                        c.resumen = i as u8;
+                    }
+                });
+                kit::fila(ui, l("Juntar fechas por", "Group dates by"), |ui| {
+                    let v = [l("No", "No"), l("Día", "Day"), l("Semana", "Week"), l("Mes", "Month"), l("Año", "Year")];
+                    if let Some(i) = kit::lista(ui, v.get(usize::from(c.cada)).copied().unwrap_or(""), 126.0, &v) {
+                        c.cada = i as u8;
+                    }
+                });
+                casilla(ui, l("Ordenar por x", "Sort by x"), &mut c.ordena);
+            }
+            kit::fila(ui, l("Media móvil", "Moving average"), |ui| ui.add(egui::DragValue::new(&mut c.suaviza).range(0..=10_000).speed(0.2)));
+        }
+    }
+    if c.tipo.datos() && !c.tipo.tres() && !matches!(c.tipo, Tipo::Tarta | Tipo::Radar | Tipo::BarrasH | Tipo::Histo2 | Tipo::CalorDatos) {
+        casilla(ui, l("Medir en el eje derecho", "Use the right axis"), &mut c.eje2);
     }
     let puntos = matches!(c.tipo, Tipo::Linea | Tipo::Puntos | Tipo::Area | Tipo::Escalon | Tipo::Tallos);
     if puntos {
@@ -593,20 +824,20 @@ fn capa(ui: &mut Ui, c: &mut Capa, hojas: &[String], prepara: &mut Option<Tipo>,
                 c.ajuste = false;
             }
         });
-        datos(ui, &mut c.error, l("Error ±  (un valor o una columna)", "Error ±  (a value or a column)"), "0.2", hojas);
+        datos(ui, &mut c.error, l("Error ±  (un valor o una columna)", "Error ±  (a value or a column)"), "0.2", hojas, foco);
     }
-    if puntos || matches!(c.tipo, Tipo::Barras | Tipo::BarrasH) {
+    if puntos || matches!(c.tipo, Tipo::Barras | Tipo::BarrasH | Tipo::Cascada | Tipo::Histo2 | Tipo::CalorDatos) {
         casilla(ui, l("Escribir los valores", "Show the values"), &mut c.valores);
     }
     ui.label(egui::RichText::new(l("Nombre en la leyenda", "Name in the legend")).font(theme::regular(11.5)).color(t.text_dim));
-    ui.add(egui::TextEdit::singleline(&mut c.nombre).desired_width(f32::INFINITY));
-    if !matches!(c.tipo, Tipo::Barras | Tipo::BarrasH | Tipo::Histograma | Tipo::Tarta | Tipo::Calor | Tipo::Superficie | Tipo::Superficie3 | Tipo::Burbujas) {
+    kit::campo(ui, "nombre", &mut c.nombre, "", false, 0.0);
+    if !matches!(c.tipo, Tipo::Barras | Tipo::BarrasH | Tipo::Histograma | Tipo::Tarta | Tipo::Calor | Tipo::Superficie | Tipo::Superficie3 | Tipo::Burbujas | Tipo::Cascada | Tipo::Histo2 | Tipo::CalorDatos | Tipo::SuperficieDatos | Tipo::Implicita3) {
         kit::fila(ui, l("Grosor", "Width"), |ui| kit::desliza(ui, &mut c.grosor, 0.1..=3.0, 110.0));
-        if !matches!(c.tipo, Tipo::Puntos | Tipo::Puntos3 | Tipo::Tallos | Tipo::Cajas | Tipo::Violin | Tipo::Campo | Tipo::Curva3 | Tipo::Contorno | Tipo::Pendientes) {
+        if !matches!(c.tipo, Tipo::Puntos | Tipo::Puntos3 | Tipo::Tallos | Tipo::Cajas | Tipo::Violin | Tipo::Campo | Tipo::Curva3 | Tipo::Contorno | Tipo::Pendientes | Tipo::Campo3 | Tipo::Velas | Tipo::Sucesion) {
             kit::opciones(ui, &mut c.trazo, &[(0, l("Continuo", "Solid")), (1, l("Trazos", "Dashed")), (2, l("Puntos", "Dotted"))]);
         }
     }
-    if matches!(c.tipo, Tipo::Area | Tipo::Densidad | Tipo::Violin | Tipo::Burbujas | Tipo::Region | Tipo::Integral) {
+    if matches!(c.tipo, Tipo::Area | Tipo::Densidad | Tipo::Violin | Tipo::Burbujas | Tipo::Region | Tipo::Integral | Tipo::Banda | Tipo::Radar) {
         kit::fila(ui, l("Relleno", "Fill"), |ui| kit::desliza(ui, &mut c.relleno, 0.0..=1.0, 110.0));
     }
     if puntos {
@@ -617,13 +848,13 @@ fn ejes(ui: &mut Ui, f: &mut Fig) {
     let t = Tokens::get(ui.ctx());
     let tres = f.tridi();
     ui.label(egui::RichText::new(l("Título", "Title")).font(theme::regular(11.5)).color(t.text_dim));
-    ui.add(egui::TextEdit::singleline(&mut f.titulo).desired_width(f32::INFINITY));
+    kit::campo(ui, "titulo", &mut f.titulo, "", false, 0.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let n = if tres { 3 } else { 2 };
-        let w = (ui.available_width() - 4.0 * n as f32) / n as f32 - 9.0;
+        let w = (ui.available_width() - 4.0 * (n - 1) as f32) / n as f32;
         for (e, h) in f.ejes.iter_mut().zip(["x", "y", "z"]).take(n) {
-            ui.add(egui::TextEdit::singleline(e).hint_text(h).desired_width(w));
+            kit::campo(ui, ("eje", h), e, h, false, w);
         }
     });
     for k in 0..2 {
@@ -647,6 +878,31 @@ fn ejes(ui: &mut Ui, f: &mut Fig) {
             });
         });
     }
+    if tres {
+        kit::rotulo(ui, l("Eje z", "z axis"));
+        ui.horizontal(|ui| {
+            let paso = ((f.z[1] - f.z[0]).abs() / 200.0).max(1e-4);
+            let toca = cifra(ui, &mut f.z[0], paso);
+            ui.label("–");
+            if toca | cifra(ui, &mut f.z[1], paso) {
+                f.auto_z = false;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::texto(ui, "auto", f.auto_z, 40.0).clicked() {
+                    f.auto_z = !f.auto_z;
+                }
+            });
+        });
+    }
+    kit::fila(ui, l("Números cada  (0: auto)", "Tick step  (0: auto)"), |ui| {
+        for k in (0..if tres { 3 } else { 2 }).rev() {
+            ui.add(egui::DragValue::new(&mut f.paso[k]).range(0.0..=1e9).speed(0.05).max_decimals(4)).on_hover_text(["x", "y", "z"][k]);
+        }
+    });
+    if f.capas.iter().any(|c| c.eje2) {
+        ui.label(egui::RichText::new(l("Rótulo del eje derecho", "Right axis label")).font(theme::regular(11.5)).color(t.text_dim));
+        kit::campo(ui, "eje derecho", &mut f.eje_d, "", false, 0.0);
+    }
     if f.capas.iter().any(|c| matches!(c.tipo, Tipo::Parametrica | Tipo::Polar | Tipo::Curva3 | Tipo::Superficie3)) {
         kit::fila(ui, l("Recorrido de t, θ o u", "Range of t, θ or u"), |ui| {
             cifra(ui, &mut f.t[1], 0.05);
@@ -656,7 +912,8 @@ fn ejes(ui: &mut Ui, f: &mut Fig) {
     }
     if tres {
         kit::fila(ui, l("Giro", "Turn"), |ui| kit::desliza(ui, &mut f.giro[0], 0.0..=360.0, 130.0));
-        kit::fila(ui, l("Altura", "Tilt"), |ui| kit::desliza(ui, &mut f.giro[1], 0.0..=90.0, 130.0));
+        kit::fila(ui, l("Altura", "Tilt"), |ui| kit::desliza(ui, &mut f.giro[1], -89.0..=90.0, 130.0));
+        kit::fila(ui, l("Aumento", "Zoom"), |ui| kit::desliza(ui, &mut f.zoom3, 0.3..=5.0, 130.0));
         return;
     }
     ui.add_space(4.0);
@@ -675,7 +932,46 @@ fn ejes(ui: &mut Ui, f: &mut Fig) {
     casilla(ui, l("Misma escala en x e y", "Equal scale"), &mut f.iguales);
     casilla(ui, l("Ocultar los números", "Hide the numbers"), &mut f.sin_numeros);
     ui.label(egui::RichText::new(l("Nombres en el eje x", "Names on the x axis")).font(theme::regular(11.5)).color(t.text_dim));
-    ui.add(egui::TextEdit::singleline(&mut f.rotulos).hint_text(l("Ene; Feb; Mar", "Jan; Feb; Mar")).desired_width(f32::INFINITY));
+    kit::campo(ui, "rotulos", &mut f.rotulos, l("Ene; Feb; Mar", "Jan; Feb; Mar"), false, 0.0);
+}
+/// Rótulos y rectas de referencia puestos a mano.
+fn apuntes(ui: &mut Ui, f: &mut Fig, t: &Tokens) {
+    let mut quita = None;
+    for (i, a) in f.apuntes.iter_mut().enumerate() {
+        ui.push_id(("apunte", i), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if let Some(k) = kit::color(ui, l("Color", "Colour"), a.color, false, true) {
+                    a.color = k.filter(|c| *c != crate::modelo::AUTO);
+                }
+                kit::campo(ui, "texto", &mut a.texto, [l("Rótulo", "Label"), l("Recta vertical", "Vertical line"), l("Recta horizontal", "Horizontal line")][usize::from(a.clase.min(2))], false, ui.available_width() - 27.0);
+                if kit::boton(ui, "borrar", l("Quitar", "Remove"), false, 23.0).clicked() {
+                    quita = Some(i);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.add_space(27.0);
+                for (s, v, si) in [("x", &mut a.x, a.clase != 2), ("y", &mut a.y, a.clase != 1)] {
+                    if si {
+                        ui.label(egui::RichText::new(s).font(theme::regular(12.0)).color(t.text_dim));
+                        cifra(ui, v, 0.02);
+                    }
+                }
+            });
+        });
+        ui.add_space(3.0);
+    }
+    if let Some(i) = quita {
+        f.apuntes.remove(i);
+    }
+    let centro = [(f.x[0] + f.x[1]) / 2.0, (f.y[0] + f.y[1]) / 2.0];
+    for (k, s) in [l("Añadir un rótulo", "Add a label"), l("Añadir una recta vertical", "Add a vertical line"), l("Añadir una recta horizontal", "Add a horizontal line")].into_iter().enumerate() {
+        if kit::texto(ui, s, false, ui.available_width()).clicked() {
+            f.apuntes.push(Apunte { clase: k as u8, x: centro[0], y: centro[1], ..Apunte::default() });
+        }
+    }
+    ui.label(egui::RichText::new(l("Con el gráfico en grande también se ponen con un clic.", "With the plot open full size, a click places them.")).font(theme::regular(11.5)).color(t.text_dim));
 }
 fn aspecto(ui: &mut Ui, f: &mut Fig, t: &Tokens) {
     if !f.tridi() {
@@ -684,6 +980,7 @@ fn aspecto(ui: &mut Ui, f: &mut Fig, t: &Tokens) {
     casilla(ui, l("Rejilla", "Grid"), &mut f.rejilla);
     if f.rejilla && !f.tridi() {
         casilla(ui, l("Rejilla fina", "Minor grid"), &mut f.menor);
+        casilla(ui, l("Rejilla polar", "Polar grid"), &mut f.polar);
     }
     if f.capas.iter().filter(|c| matches!(c.tipo, Tipo::Barras | Tipo::BarrasH)).count() > 1 {
         casilla(ui, l("Apilar las barras", "Stack the bars"), &mut f.apila);
@@ -701,7 +998,7 @@ fn aspecto(ui: &mut Ui, f: &mut Fig, t: &Tokens) {
             *c = k;
         }
     }
-    if f.capas.iter().any(|c| matches!(c.tipo, Tipo::Superficie | Tipo::Superficie3 | Tipo::Puntos3 | Tipo::Contorno | Tipo::Calor | Tipo::Campo)) {
+    if f.capas.iter().any(|c| matches!(c.tipo, Tipo::Superficie | Tipo::Superficie3 | Tipo::Puntos3 | Tipo::Contorno | Tipo::Calor | Tipo::Campo | Tipo::Histo2 | Tipo::CalorDatos | Tipo::SuperficieDatos | Tipo::Implicita3 | Tipo::Campo3)) {
         kit::rotulo(ui, l("Escala de color", "Colour scale"));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;

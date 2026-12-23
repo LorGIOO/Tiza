@@ -8,6 +8,8 @@ pub struct Formato {
     pub dec: usize,
     /// Coma decimal en vez de punto.
     pub coma: bool,
+    /// Separador de miles.
+    pub miles: Miles,
     /// «sen» en vez de «sin».
     pub sen: bool,
     /// Mantiene los ceros finales.
@@ -15,6 +17,39 @@ pub struct Formato {
     /// Sumandos de menor a mayor grado (desarrollos en serie).
     pub asc: bool,
     pub modo: Modo,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Miles {
+    #[default]
+    Nada,
+    Espacio,
+    Punto,
+    Coma,
+}
+/// Pone los separadores a un número ya escrito con punto decimal y sin nada más.
+fn separa(s: &str, f: &Formato) -> String {
+    let (ent, frac) = s.split_once('.').map_or((s, None), |(a, b)| (a, Some(b)));
+    // El mismo signo no puede hacer de las dos cosas.
+    let sep = match f.miles {
+        Miles::Espacio => "\\,",
+        Miles::Punto if f.coma => ".",
+        Miles::Coma if !f.coma => "{,}",
+        _ => "",
+    };
+    let (sg, cifras) = ent.strip_prefix('-').map_or(("", ent), |x| ("-", x));
+    let n = cifras.len();
+    let mut o = String::from(sg);
+    for (i, c) in cifras.chars().enumerate() {
+        if i > 0 && (n - i).is_multiple_of(3) {
+            o.push_str(sep);
+        }
+        o.push(c);
+    }
+    if let Some(b) = frac {
+        o.push_str(if f.coma { "{,}" } else { "." });
+        o.push_str(b);
+    }
+    o
 }
 /// Cómo se escribe un número.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -37,7 +72,7 @@ pub enum Modo {
 }
 impl Default for Formato {
     fn default() -> Self {
-        Formato { dec: 4, coma: true, sen: true, fijos: false, asc: false, modo: Modo::Normal }
+        Formato { dec: 4, coma: true, miles: Miles::Nada, sen: true, fijos: false, asc: false, modo: Modo::Normal }
     }
 }
 
@@ -52,7 +87,7 @@ pub fn numero(v: f64, f: &Formato) -> String {
     let recorta = |s: String| -> String {
         if f.fijos || !s.contains('.') { s } else { s.trim_end_matches('0').trim_end_matches('.').to_string() }
     };
-    let pinta = |s: String| if f.coma { s.replace('.', "{,}") } else { s };
+    let pinta = |s: String| separa(&s, f);
     let pot = |m: f64, e: i32| {
         let m = recorta(format!("{:.*}", f.dec, m));
         if e == 0 { pinta(m) } else { format!("{}\\cdot 10^{{{e}}}", pinta(m)) }
@@ -126,9 +161,8 @@ fn fraccion(a: f64) -> Option<(u64, u64)> {
 }
 fn exacto(x: &Q, f: &Formato) -> String {
     if x.is_integer() {
-        return x.to_integer().to_string();
+        return separa(&x.to_integer().to_string(), f);
     }
-    let _ = f;
     let neg = x < &Q::default();
     let a = if neg { -x.clone() } else { x.clone() };
     format!("{}\\frac{{{}}}{{{}}}", if neg { "-" } else { "" }, a.numer(), a.denom())
@@ -524,7 +558,7 @@ pub fn valor(e: &E, usadas: &[String], f: &Formato) -> String {
         E::Rel(o, a, b) if a.simbolos().len() == 1 => tex(&E::Rel(*o, a.clone(), E::Fn("val".into(), vec![(**b).clone()]).into()), f),
         E::Num(x) if x.is_integer() && matches!(f.modo, Modo::Normal | Modo::Exacto | Modo::Fraccion | Modo::Mixta) => {
             let s = x.to_integer().to_string();
-            if s.len() > 15 { numero(qf(x), f) } else { s }
+            if s.len() > 15 { numero(qf(x), f) } else { separa(&s, f) }
         }
         e if e.simbolos().is_empty() => {
             let u = unidades::parte(e);

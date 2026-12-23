@@ -1,40 +1,59 @@
 <p align="center"><img src="app/assets/app-icon/icono-256.png" width="112" alt="Logo de Tiza"></p>
 <h1 align="center">Tiza</h1>
-<p align="center">Una pizarra infinita para Windows que calcula, dibuja y representa.</p>
+<p align="center">Una pizarra infinita que calcula, dibuja y representa.</p>
+<p align="center"><a href="https://lorgioo.github.io/Tiza/"><b>Abrir la pizarra en el navegador</b></a> · <a href="https://github.com/LorGIOO/Tiza/releases/latest">Descargar para Windows, Linux y Android</a></p>
 
 ![Pizarra con el cálculo de una viga, una integral, matrices, una ecuación y dos gráficos](docs/pizarra.png)
 
-Escribes una fórmula donde quieras, pulsas Intro y Tiza la compone y la calcula. Los valores que defines sirven para el resto de la pizarra, con sus unidades.
+Escribes una fórmula donde quieras, pulsas Intro y Tiza la compone. Si acaba en `=`, además la calcula. Los valores que defines sirven para el resto de la pizarra, con sus unidades.
 
-## Descargar
+## Usarla
 
-Baja el zip de la [última versión](https://github.com/LorGIOO/Tiza/releases/latest), descomprímelo y abre `Tiza.exe`. No hay instalador. Hace falta Windows de 64 bits.
-
-El programa no está firmado, así que Windows puede avisar la primera vez que lo abras.
+| | |
+|---|---|
+| **Web** | [lorgioo.github.io/Tiza](https://lorgioo.github.io/Tiza/). No hay que instalar nada ni registrarse, y tu trabajo se queda en tu navegador. |
+| **Windows** | [Tiza-windows-x86_64.exe](https://github.com/LorGIOO/Tiza/releases/latest/download/Tiza-windows-x86_64.exe). Se abre directamente. No está firmado, así que Windows puede avisar la primera vez. |
+| **Linux** | [Tiza-linux-x86_64](https://github.com/LorGIOO/Tiza/releases/latest/download/Tiza-linux-x86_64). Dale permiso de ejecución con `chmod +x Tiza-linux-x86_64` y ábrelo. |
+| **Android** | [Tiza-android.apk](https://github.com/LorGIOO/Tiza/releases/latest/download/Tiza-android.apk), para Android 10 o posterior. El móvil te pedirá permiso para instalar apps de fuera de la tienda. |
 
 ## Qué hace
 
-- **Fórmulas en LaTeX**, con unidades, matrices, ecuaciones, derivadas, integrales y pasos intermedios. Eliges la unidad del resultado, el formato y los decimales.
+- **Fórmulas en LaTeX**, con unidades, matrices, ecuaciones, derivadas, integrales y pasos intermedios. Eliges la unidad del resultado, el formato, los decimales y cómo se separan los miles.
+- **Descripción, número y etiqueta** en cada fórmula, para citarla desde cualquier texto.
 - **Bloques de programa** con `if`, `elif`, `else`, `for` y `while`, como en Python.
-- **Cajas de cálculo** unidas con cables: datos, deslizadores, condiciones, conversiones, comprobaciones y gráficos.
-- **Hojas de cálculo** dentro de la pizarra, con acceso a sus variables.
-- **29 tipos de gráfico** en dos y tres dimensiones.
-- **Dibujo a mano** con pluma, marcador y tiza, y con regla, escuadra, cartabón, transportador y compás.
+- **Cajas de cálculo** unidas con cables, y **hojas de cálculo** dentro de la pizarra.
+- **41 tipos de gráfico** en dos y tres dimensiones, con una ventana grande para moverlos, medir y rotular. Leen datos de Excel, CSV, texto y bases de datos SQLite.
+- **Dibujo a mano** con pluma, tiza y marcador, que también subraya el texto de un PDF, y con regla, escuadra, cartabón, transportador y compás. En la tableta, dibuja el lápiz y el dedo mueve la vista.
+- **Marcos** de tamaño A0 a A5, pantalla o el que quieras, y herramientas para alinear y repartir.
 - **Capas**: cada una es otra pizarra, con su propio fondo.
-- **Importa** PDF e imágenes, y **exporta** a SVG, PDF y PNG.
+- **Pizarra compartida** en directo, entre la web y las apps.
+- **Importa** PDF e imágenes, adjunta cualquier documento como una tarjeta y **exporta** a SVG, PDF y PNG.
 
-![Veinte gráficos distintos en una pizarra](docs/graficos.png)
+![Gráficos distintos en una pizarra](docs/graficos.png)
 
 ## Primeros pasos
 
 1. Pulsa en la pizarra y empieza a escribir.
 2. Escribe `q = 12\,kN/m` y pulsa Intro. Haz lo mismo con `L = 6\,m`.
-3. Escribe `M = \frac{q L^2}{8}` y pulsa Intro: sale `54 kN·m`.
+3. Escribe `M = \frac{q L^2}{8} =` y pulsa Intro: sale `54 kN·m`.
 4. Cambia `q` y verás cambiar `M`.
 
-Si acabas con un `=`, como en `K^{-1} =`, te da el resultado. Una ecuación como `x^2-5x+6=0` se resuelve sola.
+Sin el `=` del final, la fórmula se queda como está escrita. Para escribir texto, empieza con comillas.
 
-F1 enseña los atajos de teclado. Las pizarras se guardan como `.tiza`.
+F1 enseña los atajos de teclado, que se pueden cambiar. Las pizarras se guardan como `.tiza`.
+
+## Compartir una pizarra
+
+El botón de las dos personas, arriba a la derecha, da un enlace para editar y otro que sólo deja mirar. Quien lo abra entra desde el navegador, sin instalar nada, o lo pega en su app. Cada uno ve el puntero de los demás y los cambios al momento. Quien comparte acepta a cada persona, le cambia el permiso o la echa cuando quiera.
+
+Cómo se protege:
+
+- Tu equipo no abre ningún puerto ni aparece en ninguna lista. Los dos extremos salen hacia un repetidor público de [iroh](https://www.iroh.computer/) y se encuentran allí.
+- Todo va cifrado de extremo a extremo con TLS 1.3. El repetidor no puede leer la pizarra, aunque sí ve las direcciones IP, la hora y cuánto se envía.
+- Cada sesión tiene claves nuevas y el enlace deja de valer al terminarla. Pásalo sólo a quien quieras que entre.
+- Los permisos se comprueban en el equipo de quien comparte, no en el de quien mira.
+
+El repetidor es gratuito y no lo mantiene este proyecto, así que puede ir lento o no estar disponible.
 
 ## Compilar
 
@@ -44,12 +63,16 @@ Necesitas Rust 1.95.0 para MSVC, Visual Studio Build Tools y el Windows SDK. En 
 ./compilar.ps1
 ```
 
-Deja `Tiza.exe` en esta misma carpeta. Para pasar las pruebas, `./compilar.ps1 test`.
+Deja `Tiza.exe` en esta misma carpeta. Para pasar las pruebas, `./compilar.ps1 test`. En Linux, `cargo +1.95.0 build --release -p tiza` desde `app`; los paquetes que hacen falta están en [publica.yml](.github/workflows/publica.yml).
+
+La web se hace con `bash web/compila.sh <carpeta>` y se publica sola con cada cambio. La app de Android, con `python android/compila.py`, a partir de la web ya hecha.
 
 | Carpeta | Contenido |
 |---|---|
 | `app/apps/tiza` | La aplicación |
 | `app/crates/plot`, `app/crates/calc` | Los gráficos y las hojas de cálculo |
+| `app/crates/datos`, `app/crates/sesion` | La lectura de datos y las pizarras compartidas |
+| `web`, `android` | La página y la app de Android |
 | `nucleo` | El motor de cálculo |
 | `calculo`, `gridcraft-main`, `egui-…`, `winit-…` | Bibliotecas de las que depende |
 
@@ -57,4 +80,4 @@ Deja `Tiza.exe` en esta misma carpeta. Para pasar las pruebas, `./compilar.ps1 t
 
 El código es MIT o Apache 2.0, a tu elección ([MIT](app/LICENSE-MIT), [Apache 2.0](app/LICENSE-APACHE)), salvo `calculo`, que es sólo Apache 2.0.
 
-Tiza deriva de [Strix](https://github.com/nabre/strix), que a su vez deriva de [WordCraft](https://github.com/storytold/wordcraft), y usa partes de [mathr](https://github.com/yingkitw/mathr). Los detalles están en [CREDITOS.txt](CREDITOS.txt), [NOTICE](app/NOTICE) y [ATTRIBUTION.md](app/ATTRIBUTION.md).
+Tiza deriva de [Strix](https://github.com/nabre/strix), que a su vez deriva de [WordCraft](https://github.com/storytold/wordcraft), y usa partes de [mathr](https://github.com/yingkitw/mathr). Los detalles están en [CREDITOS.txt](CREDITOS.txt), [NOTICE](app/NOTICE) y [ATTRIBUTION.md](app/ATTRIBUTION.md), y las licencias de todas las bibliotecas, en [LICENCIAS.txt](LICENCIAS.txt).

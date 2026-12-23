@@ -208,6 +208,12 @@ pub(crate) fn igual(t: &str, ultimo: bool) -> Option<usize> {
     }
     r
 }
+/// Lo escrito sin el «=» con el que se pide el resultado cuando ya hay otro: «x² = 4 =» → «x² = 4».
+pub(crate) fn pregunta(t: &str) -> &str {
+    let s = t.trim_end();
+    let q = s.strip_suffix('=').map_or(s, str::trim_end);
+    if !es_bloque(t) && igual(q, true).is_some() { q } else { t }
+}
 /// Lo que se enseña de una fórmula junto a su resultado: «A = cm²» → «A», «a+b =» → «a+b».
 pub(crate) fn sin_igual(tex: &str, s: &Salida) -> String {
     let t = tex.trim_end();

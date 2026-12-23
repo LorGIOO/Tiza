@@ -1,0 +1,12 @@
+[package]
+name = "datos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lector de tablas: CSV, texto, Excel, OpenDocument y SQLite"
+
+[lints]
+workspace = true
+
+[dependencies]
+calamine = "0.40"

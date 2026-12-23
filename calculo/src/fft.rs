@@ -119,37 +119,7 @@ pub fn fft_in_place(buf: &mut [Complex<f64>], inverse: bool) {
 
 /// Reverse the low `bits` bits of `x`.
 fn reverse_bits(x: usize, bits: usize) -> usize {
-    // Byte-level reversal via lookup table, then shift to keep only `bits` bits.
-    const REV_BYTE: [u8; 256] = {
-        let mut table = [0u8; 256];
-        let mut i = 0;
-        while i < 256 {
-            let mut val = i as u8;
-            let mut rev = 0u8;
-            let mut j = 0;
-            while j < 8 {
-                rev = (rev << 1) | (val & 1);
-                val >>= 1;
-                j += 1;
-            }
-            table[i] = rev;
-            i += 1;
-        }
-        table
-    };
-
-    let b0 = REV_BYTE[x & 0xFF] as usize;
-    let b1 = REV_BYTE[(x >> 8) & 0xFF] as usize;
-    let b2 = REV_BYTE[(x >> 16) & 0xFF] as usize;
-    let b3 = REV_BYTE[(x >> 24) & 0xFF] as usize;
-    let b4 = REV_BYTE[(x >> 32) & 0xFF] as usize;
-    let b5 = REV_BYTE[(x >> 40) & 0xFF] as usize;
-    let b6 = REV_BYTE[(x >> 48) & 0xFF] as usize;
-    let b7 = REV_BYTE[(x >> 56) & 0xFF] as usize;
-
-    let reversed = (b0 << 56) | (b1 << 48) | (b2 << 40) | (b3 << 32)
-                 | (b4 << 24) | (b5 << 16) | (b6 << 8)  |  b7;
-    reversed >> (64 - bits)
+    x.reverse_bits().checked_shr(usize::BITS - bits as u32).unwrap_or(0)
 }
 
 /// Two-dimensional FFT, useful for image-processing style workloads.

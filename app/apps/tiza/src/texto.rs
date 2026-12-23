@@ -19,6 +19,9 @@ static LISTA: OnceLock<Lista> = OnceLock::new();
 
 /// Busca los tipos instalados, en segundo plano.
 pub(crate) fn busca(ctx: &egui::Context) {
+    if cfg!(any(target_arch = "wasm32", target_os = "android")) {
+        return;
+    }
     static YA: std::sync::Once = std::sync::Once::new();
     let ctx = ctx.clone();
     YA.call_once(|| {

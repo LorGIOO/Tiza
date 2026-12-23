@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn carpeta() -> Option<PathBuf> {
     let v = |k: &str| std::env::var_os(k).map(PathBuf::from);
     let base = if cfg!(windows) { v("APPDATA") } else { v("XDG_CONFIG_HOME").or_else(|| v("HOME").map(|p| p.join(".config"))) }?;
@@ -13,6 +15,22 @@ fn carpeta() -> Option<PathBuf> {
     }
     Some(nueva)
 }
+/// En el navegador la página pone el lienzo.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast as _;
+    let lienzo = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("lienzo")).and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok());
+    let Some(lienzo) = lienzo else { return };
+    wasm_bindgen_futures::spawn_local(async move {
+        let op = eframe::WebOptions::default();
+        let r = eframe::WebRunner::new().start(lienzo, op, Box::new(|cc| Ok(Box::new(tiza::App::new(&cc.egui_ctx, Some("web".into()), None))))).await;
+        if let Some(w) = web_sys::window() {
+            // La página quita el letrero de carga, o cuenta que no ha podido.
+            let _ = js_sys::Reflect::get(&w, &"tiza".into()).and_then(|t| js_sys::Reflect::get(&t, &"lista".into())).and_then(|f| f.dyn_into::<js_sys::Function>()).and_then(|f| f.call1(&w, &r.is_ok().into()));
+        }
+    });
+}
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     let abre = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_file());
     let mut v = egui::ViewportBuilder::default().with_title("Tiza").with_inner_size([1360.0, 860.0]).with_min_inner_size([720.0, 480.0]).with_decorations(false).with_resizable(true).with_maximized(true);

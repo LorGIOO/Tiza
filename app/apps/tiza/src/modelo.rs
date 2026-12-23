@@ -268,7 +268,8 @@ impl Forma {
             dec: usize::from(self.dec.min(15)),
             modo: MODOS.get(usize::from(self.modo)).map_or(nucleo::Modo::Normal, |m| m.0),
             fijos: self.fijos,
-            coma: crate::i18n::current().code() == "es",
+            coma: crate::i18n::coma(),
+            miles: [nucleo::Miles::Nada, nucleo::Miles::Espacio, nucleo::Miles::Punto, nucleo::Miles::Coma][usize::from(crate::i18n::miles().min(3))],
             ..Default::default()
         }
     }
@@ -285,11 +286,34 @@ pub(crate) struct Formula {
     pub pasos: bool,
     pub unidad: String,
     pub forma: Option<Forma>,
+    /// Cuándo se enseña el resultado: siempre, nunca o, sin decir nada, si acaba en «=».
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resultado: Option<bool>,
+}
+impl Formula {
+    /// Una fórmula sin «=» al final sólo se escribe; con él, se calcula.
+    pub fn resuelve(&self) -> bool {
+        let t = self.tex.trim_end();
+        self.resultado.unwrap_or_else(|| self.pasos || nucleo::es_bloque(t) || ['=', '≈', '→', '⇒'].iter().any(|c| t.ends_with(*c)) || ["\\to", "\\approx", "\\Rightarrow", "\\rightarrow"].iter().any(|c| t.ends_with(c)))
+    }
 }
 impl Default for Formula {
     fn default() -> Self {
-        Formula { tex: String::new(), cuerpo: CUERPO, color: AUTO, color_res: None, pasos: false, unidad: String::new(), forma: None }
+        Formula { tex: String::new(), cuerpo: CUERPO, color: AUTO, color_res: None, pasos: false, unidad: String::new(), forma: None, resultado: None }
     }
+}
+/// Lo que se apunta de un objeto para hablar de él: qué es, su número y un nombre con el que citarlo.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Ficha {
+    pub nota: String,
+    /// La descripción se lee en la pizarra, y no sólo en el panel.
+    pub ver: bool,
+    /// Lleva número: el que le toca o el escrito a mano.
+    pub numera: bool,
+    pub numero: String,
+    /// Se cita con «@nombre» en textos y fórmulas.
+    pub tag: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -307,10 +331,20 @@ pub(crate) enum Cosa {
     Mate(Formula),
     Imagen { datos: Arc<str> },
     /// Página `n` de un PDF guardado en el documento.
-    Pagina { doc: String, n: u32 },
+    Pagina {
+        doc: String,
+        n: u32,
+        /// Texto subrayado: rectángulos en fracciones de la página, con su color.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        marcas: Vec<([f32; 4], Rgb3)>,
+    },
     Hoja { libro: Libro },
     Grafica { fig: Fig },
     Nodo(Nodo),
+    /// Zona con nombre que lleva consigo lo que tiene dentro.
+    Marco { nombre: String, #[serde(default)] fondo: Option<Rgb3> },
+    /// Archivo guardado en el documento del que sólo se ve su tarjeta.
+    Documento { doc: String, nombre: String, #[serde(default)] peso: u64 },
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Item {
@@ -319,6 +353,8 @@ pub(crate) struct Item {
     pub tam: P2,
     #[serde(default)]
     pub fijo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ficha: Option<Box<Ficha>>,
     pub cosa: Cosa,
 }
 impl Item {
@@ -366,8 +402,13 @@ struct Archivo {
     /// PDF incrustados, en base 64.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     docs: BTreeMap<String, Arc<str>>,
+    /// Archivos de datos: nombre con el que se citan y su sitio en `docs`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    fuentes: BTreeMap<String, String>,
 }
-const FORMATO: &str = "tiza/1";
+const FORMATO: &str = "tiza/2";
+/// Aquí las fórmulas enseñaban siempre su resultado.
+const PRIMERO: &str = "tiza/1";
 /// El mismo formato, con el nombre anterior de la app.
 const ENCERADO: &str = "encerado/1";
 const ANTIGUO: &str = "formula-pizarra/1";
@@ -377,9 +418,10 @@ pub(crate) struct Leido {
     pub activa: usize,
     pub capas: Vec<Capa>,
     pub docs: BTreeMap<String, Arc<str>>,
+    pub fuentes: BTreeMap<String, String>,
 }
-pub(crate) fn escribe(nombre: &str, activa: usize, capas: &[Capa], docs: &BTreeMap<String, Arc<str>>) -> Option<Vec<u8>> {
-    let usados: std::collections::HashSet<&str> = capas.iter().flat_map(|c| &c.items).filter_map(|i| if let Cosa::Pagina { doc, .. } = &i.cosa { Some(doc.as_str()) } else { None }).collect();
+pub(crate) fn escribe(nombre: &str, activa: usize, capas: &[Capa], docs: &BTreeMap<String, Arc<str>>, fuentes: &BTreeMap<String, String>) -> Option<Vec<u8>> {
+    let usados: std::collections::HashSet<&str> = capas.iter().flat_map(|c| &c.items).filter_map(|i| if let Cosa::Pagina { doc, .. } | Cosa::Documento { doc, .. } = &i.cosa { Some(doc.as_str()) } else { None }).chain(fuentes.values().map(String::as_str)).collect();
     let a = Archivo {
         formato: FORMATO.into(),
         nombre: nombre.into(),
@@ -397,6 +439,7 @@ pub(crate) fn escribe(nombre: &str, activa: usize, capas: &[Capa], docs: &BTreeM
             .collect::<Option<_>>()?,
         items: vec![],
         docs: docs.iter().filter(|d| usados.contains(d.0.as_str())).map(|(k, d)| (k.clone(), d.clone())).collect(),
+        fuentes: fuentes.clone(),
     };
     serde_json::to_vec(&a).ok()
 }
@@ -406,7 +449,7 @@ pub(crate) fn lee(b: &[u8]) -> Option<Leido> {
     let mut capas = vec![];
     let antes = a.formato == ANTIGUO;
     let lista = match a.formato.as_str() {
-        FORMATO | ENCERADO => a.capas,
+        FORMATO | PRIMERO | ENCERADO => a.capas,
         ANTIGUO => vec![ArchivoCapa { nombre: l("Capa 1", "Layer 1").into(), fondo: Fondo::default(), vista: [-80.0, -80.0, 1.0], items: a.items }],
         _ => return None,
     };
@@ -424,7 +467,13 @@ pub(crate) fn lee(b: &[u8]) -> Option<Leido> {
             if total > 100_000 {
                 return None;
             }
-            if let Some(i) = item(i, antes).filter(|i| vistos.insert(i.id)) {
+            if let Some(mut i) = item(i, antes).filter(|i| vistos.insert(i.id)) {
+                if let Cosa::Mate(f) = &mut i.cosa
+                    && a.formato != FORMATO
+                    && !f.resuelve()
+                {
+                    f.resultado = Some(true);
+                }
                 n.items.push(Arc::new(i));
             }
         }
@@ -433,7 +482,11 @@ pub(crate) fn lee(b: &[u8]) -> Option<Leido> {
     if capas.is_empty() {
         capas.push(Capa::nueva(1, l("Capa 1", "Layer 1").into()));
     }
-    Some(Leido { nombre: a.nombre, activa: a.activa.min(capas.len() - 1), capas, docs: a.docs })
+    Some(Leido { nombre: a.nombre, activa: a.activa.min(capas.len() - 1), capas, docs: a.docs, fuentes: a.fuentes })
+}
+/// Un objeto que llega de otra persona, con las mismas comprobaciones que los de un archivo.
+pub(crate) fn item_de(j: serde_json::Value) -> Option<Item> {
+    item(j, false)
 }
 fn item(mut j: serde_json::Value, antes: bool) -> Option<Item> {
     if antes {
@@ -467,6 +520,7 @@ fn item(mut j: serde_json::Value, antes: bool) -> Option<Item> {
                 return None;
             }
         }
+        Cosa::Pagina { marcas, .. } => marcas.retain(|m| m.0.iter().all(|x| x.is_finite()) && m.0[0] < m.0[2] && m.0[1] < m.0[3]),
         Cosa::Conector { a, b, color, grosor: g, .. } => {
             grosor(g);
             negro(color);
@@ -485,6 +539,7 @@ fn item(mut j: serde_json::Value, antes: bool) -> Option<Item> {
         }
         Cosa::Texto { texto, .. } => texto.tramos.iter_mut().for_each(|t| negro(&mut t.1.color)),
         Cosa::Nodo(n) => n.sana(),
+        Cosa::Marco { nombre, .. } | Cosa::Documento { nombre, .. } => *nombre = nombre.chars().filter(|c| !c.is_control()).take(200).collect(),
         _ => {}
     }
     Some(i)
@@ -514,7 +569,7 @@ mod pruebas {
     }
     #[test]
     fn abre_las_pizarras_de_encerado() {
-        let b = escribe("p", 0, &[Capa::nueva(1, "Capa 1".into())], &BTreeMap::new()).unwrap();
+        let b = escribe("p", 0, &[Capa::nueva(1, "Capa 1".into())], &BTreeMap::new(), &BTreeMap::new()).unwrap();
         let t = String::from_utf8(b).unwrap();
         assert!(lee(t.as_bytes()).is_some());
         let viejo = t.replace(FORMATO, ENCERADO);
@@ -531,7 +586,7 @@ mod pruebas {
         assert_eq!(a.capas[0].items.len(), 3);
         assert!(matches!(&a.capas[0].items[0].cosa, Cosa::Mate(f) if f.tex == "a=3" && f.color == AUTO));
         assert!(matches!(&a.capas[0].items[2].cosa, Cosa::Trazo { tinta: Tinta::Tiza, .. }));
-        let b = escribe(&a.nombre, 0, &a.capas, &a.docs).unwrap();
+        let b = escribe(&a.nombre, 0, &a.capas, &a.docs, &a.fuentes).unwrap();
         assert_eq!(lee(&b).unwrap().capas, a.capas);
         assert!(lee(b"{}").is_none());
     }

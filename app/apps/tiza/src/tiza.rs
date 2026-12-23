@@ -1,7 +1,10 @@
 //! Tinta: bolígrafo, marcador, flecha y tiza. La tiza es una cinta con grano, irregular en los
 //! bordes y más tenue donde la mano va deprisa.
 use crate::modelo::Tinta;
-use egui::{Color32, ColorImage, Mesh, Painter, Pos2, Shape, Stroke, TextureHandle, TextureOptions, Vec2, pos2};
+use egui::{Color32, ColorImage, Mesh, Painter, Pos2, Shape, Stroke, TextureHandle, TextureOptions, Vec2, pos2, vec2};
+use std::collections::HashMap;
+use std::hash::{Hash as _, Hasher as _};
+use std::sync::{Arc, Mutex};
 
 const W: usize = 1024;
 const H: usize = 96;
@@ -158,6 +161,119 @@ pub(crate) fn punta(p: &Painter, a: Pos2, b: Pos2, w: f32, c: Color32) {
     let n = d.rot90() * l * 0.42;
     p.add(Shape::convex_polygon(vec![b, b - d * l + n, b - d * l - n], c, Stroke::NONE));
 }
+/// Lo que cubre una pasada de marcador: una sola mancha aunque el trazo vuelva sobre sí mismo.
+struct Mancha {
+    /// Contornos de cada pieza: el de fuera y sus huecos.
+    piezas: Vec<Vec<Vec<Pos2>>>,
+    puntos: Vec<Pos2>,
+    indices: Vec<u32>,
+}
+fn mancha(v: &[Pos2], w: f32) -> Mancha {
+    use i_overlay::mesh::float::outline::offset::OutlineOffset;
+    use i_overlay::mesh::float::stroke::offset::StrokeOffset;
+    use i_overlay::mesh::float::style::{LineJoin, OutlineStyle, StrokeStyle};
+    use i_triangle::float::triangulatable::Triangulatable;
+    let mut s: Vec<[f32; 2]> = suave(v).iter().map(|p| [p.x, p.y]).collect();
+    s.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.05);
+    if let [a] = s[..] {
+        s = vec![[a[0] - w * 0.2, a[1]], [a[0] + w * 0.2, a[1]]];
+    }
+    // Punta plana con las esquinas matadas, como la de un marcador de verdad.
+    let r = w * 0.16;
+    let trazo = s.stroke(StrokeStyle::new(w - 2.0 * r).line_join(LineJoin::Round(0.25)), false);
+    let forma = trazo.outline(&OutlineStyle::new(r).line_join(LineJoin::Round(0.35)));
+    let m = forma.triangulate().to_triangulation::<u32>();
+    let pp = |q: &[f32; 2]| pos2(q[0], q[1]);
+    Mancha { piezas: forma.iter().map(|f| f.iter().map(|c| c.iter().map(pp).collect()).collect()).collect(), puntos: m.points.iter().map(pp).collect(), indices: m.indices }
+}
+impl Mancha {
+    fn malla(&self, o: Vec2, z: f32, w: f32, c: Color32) -> Mesh {
+        let mut m = Mesh::default();
+        let a = |p: Pos2| (p.to_vec2() * z + o).to_pos2();
+        for p in &self.puntos {
+            m.colored_vertex(a(*p), c);
+        }
+        m.indices.extend(&self.indices);
+        let carga = c.gamma_multiply(0.3);
+        let hondo = (w * z * 0.13).clamp(0.8, 7.0);
+        for k in self.piezas.iter().flatten() {
+            let n = k.len();
+            if n < 3 {
+                continue;
+            }
+            let area: f32 = self.piezas.iter().find(|p| p.iter().any(|q| std::ptr::eq(q, k))).and_then(|p| p.first()).map_or(0.0, |f| (0..f.len()).map(|i| f[i].x * f[(i + 1) % f.len()].y - f[(i + 1) % f.len()].x * f[i].y).sum());
+            let sg = if area > 0.0 { 1.0 } else { -1.0 };
+            let base = m.vertices.len() as u32;
+            for i in 0..n {
+                let (p, q, r) = (k[(i + n - 1) % n], k[i], k[(i + 1) % n]);
+                let nn = |d: Vec2| vec2(d.y, -d.x).normalized() * sg;
+                let (n1, n2) = (nn(q - p), nn(r - q));
+                let u = (n1 + n2).normalized();
+                let u = if u.is_finite() && u != Vec2::ZERO { u / u.dot(n1).max(0.5) } else { n1 };
+                let q = a(q);
+                // Hacia fuera se difumina un píxel; hacia dentro la tinta se carga en el borde.
+                m.colored_vertex(q + u, Color32::TRANSPARENT);
+                m.colored_vertex(q, c);
+                m.colored_vertex(q, carga);
+                m.colored_vertex(q - u * hondo, Color32::TRANSPARENT);
+                let (b, d) = (base + 4 * i as u32, base + 4 * ((i + 1) % n) as u32);
+                m.indices.extend([b, b + 1, d, b + 1, d + 1, d, b + 2, b + 3, d + 2, b + 3, d + 3, d + 2]);
+            }
+        }
+        m
+    }
+    /// Contorno de una sola línea, con los huecos unidos por un corte, para pasarlo a vectores.
+    fn camino(&self, o: Vec2, z: f32) -> Vec<Vec<Pos2>> {
+        self.piezas
+            .iter()
+            .filter_map(|f| {
+                let (fuera, huecos) = f.split_first()?;
+                let mut v = fuera.clone();
+                for h in huecos {
+                    let (_, i, j) = v.iter().enumerate().flat_map(|(i, a)| h.iter().enumerate().map(move |(j, b)| (a.distance_sq(*b), i, j))).min_by(|a, b| a.0.total_cmp(&b.0))?;
+                    let mut n = v[..=i].to_vec();
+                    n.extend(h[j..].iter().chain(&h[..=j]));
+                    n.extend(&v[i..]);
+                    v = n;
+                }
+                Some(v.into_iter().map(|p| (p.to_vec2() * z + o).to_pos2()).collect())
+            })
+            .collect()
+    }
+}
+/// Transparencia del marcador: deja leer lo que hay debajo sin apagarse.
+pub(crate) fn de_marcador(c: Color32, clara: bool) -> Color32 {
+    c.gamma_multiply(if clara { 0.46 } else { 0.58 })
+}
+/// Pinta una pasada de marcador. Los puntos van en la pizarra; `o` y `z` la llevan a la pantalla.
+pub(crate) fn marcador(p: &Painter, v: &[Pos2], w: f32, o: Vec2, z: f32, c: Color32, exporta: bool) {
+    type Guardadas = Arc<Mutex<HashMap<u64, (u64, Arc<Mancha>)>>>;
+    let Some(v0) = v.first() else { return };
+    let w = w.max(0.5);
+    // Con los puntos relativos al primero, la forma vale aunque el trazo se mueva de sitio.
+    let u: Vec<Pos2> = v.iter().map(|q| (*q - *v0).to_pos2()).collect();
+    let o = o + v0.to_vec2() * z;
+    let mut h = std::hash::DefaultHasher::new();
+    w.to_bits().hash(&mut h);
+    u.iter().for_each(|q| (q.x.to_bits(), q.y.to_bits()).hash(&mut h));
+    let (k, n) = (h.finish(), p.ctx().cumulative_pass_nr());
+    let g: Guardadas = p.ctx().data_mut(|d| d.get_temp_mut_or_default::<Guardadas>(egui::Id::unique("manchas")).clone());
+    let Ok(mut g) = g.lock() else { return };
+    if g.len() > 1500 {
+        g.retain(|_, x| n.saturating_sub(x.0) < 240);
+    }
+    let x = g.entry(k).or_insert_with(|| (n, Arc::new(mancha(&u, w))));
+    x.0 = n;
+    let m = x.1.clone();
+    drop(g);
+    if exporta {
+        for v in m.camino(o, z) {
+            p.add(Shape::convex_polygon(v, c, Stroke::NONE));
+        }
+    } else {
+        p.add(Shape::mesh(m.malla(o, z, w, c)));
+    }
+}
 /// Pinta un trazo con puntos ya en pantalla y grosor `w` en pantalla.
 pub(crate) fn trazo(p: &Painter, v: &[Pos2], ti: Tinta, c: Color32, w: f32, z: f32) {
     let w = w.max(0.6);
@@ -173,10 +289,6 @@ pub(crate) fn trazo(p: &Painter, v: &[Pos2], ti: Tinta, c: Color32, w: f32, z: f
         return;
     }
     let s = suave(v);
-    if ti == Tinta::Marcador {
-        p.add(Shape::line(s, Stroke::new(w, c.gamma_multiply(0.42))));
-        return;
-    }
     if let Some(b) = s.last().copied() {
         p.circle_filled(a, w / 2.0, c);
         if ti == Tinta::Flecha {
@@ -193,6 +305,20 @@ pub(crate) fn trazo(p: &Painter, v: &[Pos2], ti: Tinta, c: Color32, w: f32, z: f
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    #[test]
+    fn el_marcador_es_una_mancha_sin_solapes() {
+        // Un ocho: se cruza y deja huecos.
+        let v: Vec<Pos2> = (0..80).map(|i| i as f32 / 79.0 * std::f32::consts::TAU).map(|t| pos2(100.0 * t.sin(), 60.0 * (2.0 * t).sin())).collect();
+        let m = mancha(&v, 12.0);
+        assert_eq!((m.piezas.len(), m.piezas[0].len()), (1, 3));
+        let area: f32 = m.indices.chunks(3).map(|t| { let [a, b, c] = [0, 1, 2].map(|k| m.puntos[t[k] as usize]); ((b - a).x * (c - a).y - (b - a).y * (c - a).x).abs() / 2.0 }).sum();
+        let largo: f32 = suave(&v).windows(2).map(|w| w[0].distance(w[1])).sum();
+        assert!(area > largo * 9.0 && area < largo * 12.5, "{area} {largo}");
+        assert_eq!(m.camino(Vec2::ZERO, 1.0).len(), 1);
+        for v in [vec![pos2(3.0, 3.0)], vec![pos2(1.0, 1.0); 4]] {
+            assert!(!mancha(&v, 8.0).indices.is_empty());
+        }
+    }
     #[test]
     fn la_tiza_tiene_grano_y_bordes_rotos() {
         let g = grano();

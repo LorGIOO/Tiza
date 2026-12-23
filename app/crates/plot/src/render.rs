@@ -47,6 +47,12 @@ pub struct PlotRendered {
     /// Curvas ya muestreadas, para leer valores con el puntero.
     pub curvas: Vec<([u8; 3], Vec<(f64, f64)>)>,
     pub log: [bool; 2],
+    /// Puntos que se pueden leer al pasar por encima: dónde están en el papel y qué dicen.
+    pub puntos: Vec<((f64, f64), String)>,
+    /// El eje x lleva fechas, contadas en días desde 1970.
+    pub fecha: bool,
+    /// Nombres que hacen de 1, 2, 3… en el eje x.
+    pub nombres: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -80,7 +86,7 @@ impl Plot {
             hojas.pon(&b.titulo, v);
             return o;
         }
-        p.fig.as_ref().map(|f| f.pinta(p.width, p.height, hoja, &|s| hojas.numeros(s))).unwrap_or_default()
+        p.fig.as_ref().map(|f| f.pinta(p.width, p.height, hoja, &|s| hojas.numeros(s).map(Into::into))).unwrap_or_default()
     }
     fn pinta_libro(&self, b: &crate::libro::Libro, v: &strix_calc::grid::Cells, op: &Options) -> PlotRendered {
         b.pinta(v, self.width, op.digits, op.decimal_comma)

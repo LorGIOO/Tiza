@@ -1,6 +1,6 @@
 # Tiza
 
-Pizarra infinita de escritorio (egui/eframe, Rust 1.95.0, edición 2024). Nada de procesador de textos: sólo la pizarra. Responder y comentar en español.
+Pizarra infinita para Windows, Linux, Android y la web (egui/eframe, Rust 1.95.0, edición 2024). Nada de procesador de textos: sólo la pizarra. Responder y comentar en español.
 
 ## Dónde está cada cosa
 
@@ -8,6 +8,9 @@ Pizarra infinita de escritorio (egui/eframe, Rust 1.95.0, edición 2024). Nada d
 - `formula.rs`: campo LaTeX y composición del desarrollo. `mates/`: lector de LaTeX, composición y editor montado. `nodos.rs`: cajas con cables. `unidades.rs`: ventana de unidades.
 - `grafica.rs`: panel de gráficos; el dibujo está en `crates/plot/src/fig.rs` y `mas.rs`. `hoja.rs`: hojas de cálculo.
 - `tiza.rs`, `instrumentos.rs`, `fondo.rs`, `texto.rs`, `pdf.rs`, `exporta.rs`: lo que dice su nombre.
+- `estudio.rs`: ventana grande de un gráfico. `fuentes.rs` y `crates/datos`: tablas de Excel, CSV, texto y SQLite. `fichas.rs`: descripción, número y etiqueta. `marcos.rs`: marcos y alinear. `importa.rs`: lo que entra de fuera. `atajos.rs`: teclas.
+- `compartida.rs`: pizarra compartida. La red está en `crates/sesion`: sólo por repetidor, sin puertos abiertos. Quien comparte ordena los cambios y comprueba los permisos.
+- `sistema.rs`: lo que cambia entre escritorio y navegador. `../web`: la página. `../android`: la misma página dentro de una app.
 - `../nucleo`: motor simbólico. Sus pruebas están en `src/pruebas.rs`.
 
 ## Reglas
@@ -19,6 +22,8 @@ Pizarra infinita de escritorio (egui/eframe, Rust 1.95.0, edición 2024). Nada d
 - Textos de la interfaz con `l("español", "English")`.
 - Sin `unwrap`, `expect` ni `panic` fuera de las pruebas. `unsafe` prohibido.
 - Ningún recurso de terceros sin licencia abierta; cada archivo, una fila en `ATTRIBUTION.md`. No borrar NOTICE ni licencias.
+- Lo que llega de otra persona o de un archivo se comprueba con `modelo::item_de`; nada se cree sin mirar.
+- Al cambiar dependencias, `python ../licencias.py`.
 - Nunca `ctx.fonts(…)` dentro de `ctx.fonts_mut(…)`: se queda colgado.
 
 ## Comprobar

@@ -754,6 +754,9 @@ fn default_parser(text: &str) -> Option<f64> {
         .map(|c| if c == '−' { '-' } else { c })
         .collect();
 
+    // Tiza: a decimal comma is as good as a point.
+    let text = if text.contains('.') { text } else { text.replace(',', ".") };
+
     text.parse().ok()
 }
 

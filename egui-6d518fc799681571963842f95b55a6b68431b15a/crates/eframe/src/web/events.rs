@@ -727,6 +727,8 @@ fn install_touchstart(runner_ref: &WebRunner, target: &EventTarget) -> Result<()
             }
 
             push_touches(runner, egui::TouchPhase::Start, &event);
+            // Run the logic now, so a quick tap is not collapsed into a single frame.
+            runner.logic();
             runner.needs_repaint.repaint_asap();
 
             // Use web options to tell if the web event should be propagated to parent elements based on the egui event.
@@ -798,6 +800,12 @@ fn install_touchend(runner_ref: &WebRunner, target: &EventTarget) -> Result<(), 
 
             push_touches(runner, egui::TouchPhase::End, &event);
 
+            // The page drops the pointer events that duplicate a touch, so take the focus here
+            // and run the logic within the gesture: otherwise the virtual keyboard may not open.
+            if !runner.text_agent.has_focus() {
+                super::focus_without_scroll(runner.canvas()).ok();
+            }
+            runner.logic();
             runner.needs_repaint.repaint_asap();
 
             // Use web options to tell if the web event should be propagated to parent elements based on the egui event.

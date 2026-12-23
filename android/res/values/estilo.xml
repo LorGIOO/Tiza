@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lienzo">#191919</color>
+    <color name="icono">#262625</color>
+    <style name="Tiza" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/lienzo</item>
+        <item name="android:colorBackground">@color/lienzo</item>
+        <item name="android:statusBarColor">@color/lienzo</item>
+        <item name="android:navigationBarColor">@color/lienzo</item>
+    </style>
+</resources>

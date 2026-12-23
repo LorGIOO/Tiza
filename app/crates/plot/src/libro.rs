@@ -130,6 +130,9 @@ pub fn muestra(v: &str, e: Option<&Estilo>, dec: u8, coma: bool) -> String {
     let s = match f {
         1 | 3 => {
             let s = fijo(x, d.unwrap_or(2).into());
+            if crate::fig::MILES.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                return crate::fig::separa(&s) + if f == 3 { " €" } else { "" } + &resto;
+            }
             // Miles separados con un espacio fino.
             let (ent, frac) = s.split_once('.').map_or((s.as_str(), String::new()), |(a, b)| (a, format!(".{b}")));
             let (sg, ent) = ent.strip_prefix('-').map_or(("", ent), |x| ("-", x));
@@ -141,7 +144,7 @@ pub fn muestra(v: &str, e: Option<&Estilo>, dec: u8, coma: bool) -> String {
         4 => format!("{x:.*e}", usize::from(d.unwrap_or(3))),
         _ => general(x),
     };
-    (if coma { s.replace('.', ",") } else { s }) + &resto
+    (if crate::fig::MILES.load(std::sync::atomic::Ordering::Relaxed) > 0 { crate::fig::separa(&s) } else if coma { s.replace('.', ",") } else { s }) + &resto
 }
 
 

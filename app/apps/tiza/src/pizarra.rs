@@ -30,6 +30,7 @@ pub(crate) enum Modo {
     Forma(u8),
     Conecta,
     Nodo(nodos::Clase),
+    Marco,
 }
 /// Qué se está escribiendo.
 pub(crate) enum Edicion {
@@ -67,6 +68,29 @@ pub(crate) struct Ajustes {
     pub lapices: Vec<(Tinta, Rgb3, f32)>,
     pub letra: Letra,
     pub recientes: Vec<PathBuf>,
+    /// Decimales: 0 como el idioma, 1 con coma, 2 con punto.
+    pub coma: u8,
+    /// El marcador: 0 sigue el texto, 1 en línea recta, 2 a mano alzada.
+    pub subraya: u8,
+    /// Miles: 0 seguidos, 1 con espacio, 2 con punto, 3 con coma.
+    pub miles: u8,
+    /// Teclas cambiadas por el usuario, por acción.
+    pub atajos: BTreeMap<String, String>,
+    pub tumbado: bool,
+    pub reparto: crate::importa::Reparto,
+    /// Cómo le ven los demás en una pizarra compartida.
+    pub persona: String,
+    /// Quien tenga el enlace entra sin preguntar.
+    pub sin_llamar: bool,
+    /// Se ha usado un lápiz de pantalla: desde entonces el dedo sólo mueve la vista, salvo que se pida.
+    pub con_lapiz: bool,
+    pub dedo: bool,
+}
+impl Ajustes {
+    /// Aplica el idioma y los separadores a toda la app.
+    pub fn idioma(&self) {
+        crate::i18n::pon(self.ingles, self.coma, self.miles);
+    }
 }
 impl Default for Ajustes {
     fn default() -> Self {
@@ -80,9 +104,19 @@ impl Default for Ajustes {
             encaja: true,
             goma_entera: false,
             goma: 12.0,
-            lapices: vec![(Tinta::Pluma, AUTO, 2.4), (Tinta::Pluma, [201, 74, 61], 2.4), (Tinta::Tiza, [242, 236, 220], 9.0), (Tinta::Marcador, [216, 170, 66], 16.0), (Tinta::Flecha, AUTO, 2.4)],
+            lapices: vec![(Tinta::Pluma, AUTO, 2.4), (Tinta::Pluma, [201, 74, 61], 2.4), (Tinta::Tiza, [242, 236, 220], 9.0), (Tinta::Marcador, [255, 212, 72], 16.0), (Tinta::Flecha, AUTO, 2.4)],
             letra: Letra::default(),
             recientes: vec![],
+            coma: 0,
+            miles: 0,
+            subraya: 0,
+            atajos: BTreeMap::new(),
+            tumbado: false,
+            reparto: Default::default(),
+            persona: String::new(),
+            sin_llamar: false,
+            con_lapiz: false,
+            dedo: false,
         }
     }
 }
@@ -114,7 +148,12 @@ pub(crate) struct Pizarra {
     pub activa: usize,
     pub docs: BTreeMap<String, Arc<str>>,
     pub paginas: crate::pdf::Paginas,
-    sig: u64,
+    pub sig: u64,
+    pub sesion: Option<crate::compartida::Compartida>,
+    pub panel_estrecho: bool,
+    /// Alto de la pizarra en el fotograma anterior: mengua al salir el teclado del móvil.
+    pub alto_antes: f32,
+    pub ventana_sesion: crate::compartida::Ventana,
     pub nombre: String,
     pub ruta: Option<PathBuf>,
     pub sucio: bool,
@@ -145,20 +184,36 @@ pub(crate) struct Pizarra {
     pub color_nota: Rgb3,
     pub grupo: usize,
     pub calc: Calculo,
-    pub grabados: HashMap<u64, (String, PlotRendered)>,
+    pub grabados: HashMap<u64, (String, Arc<PlotRendered>)>,
     pub dibujos: HashMap<u64, Calculada>,
     pub cajas: HashMap<u64, nodos::Dibujo>,
+    pub citas: crate::fichas::Citas,
     pub texturas: HashMap<u64, egui::TextureHandle>,
     pub ajustes: Ajustes,
     pub carpeta: Option<PathBuf>,
     pub hoja: Option<(u64, hoja::Vista)>,
     pub panel: crate::grafica::Panel,
+    /// Gráfico abierto en grande.
+    pub estudio: Option<crate::estudio::Estudio>,
+    /// Archivos de datos conectados: nombre con el que se citan y archivo guardado en `docs`.
+    pub fuentes: BTreeMap<String, String>,
+    pub tablas: crate::fuentes::Tablas,
     pub unidades: crate::unidades::Ventana,
     pub ayuda: bool,
     pub renombra: Option<(usize, String, bool)>,
     pub aviso: Option<(String, f64)>,
     guardado_en: f64,
     pub copiado: Vec<Item>,
+    /// Acción a la que se le están cambiando las teclas.
+    pub atajo_nuevo: Option<&'static str>,
+    pub foco_nombre: bool,
+    pub movidos: Vec<(u64, Vec2)>,
+    /// Archivos elegidos que aún no se han tratado.
+    pub cola: crate::sistema::Cola,
+    /// PDF a la espera de que se diga cómo colocarlo.
+    pub pdf_nuevo: Option<crate::importa::PdfNuevo>,
+    /// Lo que se hará en cuanto se decida qué pasa con la pizarra sin guardar.
+    pub pregunta: Option<crate::importa::Luego>,
 }
 impl Default for Pizarra {
     fn default() -> Self {
@@ -198,17 +253,31 @@ impl Default for Pizarra {
             grabados: HashMap::new(),
             dibujos: HashMap::new(),
             cajas: HashMap::new(),
+            citas: crate::fichas::Citas::default(),
             texturas: HashMap::new(),
             ajustes: Ajustes::default(),
             carpeta: None,
             hoja: None,
             panel: crate::grafica::Panel::default(),
+            estudio: None,
+            sesion: None,
+            ventana_sesion: Default::default(),
+            panel_estrecho: false,
+            alto_antes: 0.0,
+            fuentes: BTreeMap::new(),
+            tablas: Default::default(),
             unidades: crate::unidades::Ventana::default(),
             ayuda: false,
             renombra: None,
             aviso: None,
             guardado_en: 0.0,
             copiado: vec![],
+            atajo_nuevo: None,
+            foco_nombre: false,
+            movidos: vec![],
+            cola: Default::default(),
+            pdf_nuevo: None,
+            pregunta: None,
         }
     }
 }
@@ -218,16 +287,16 @@ impl Pizarra {
     pub fn nueva(carpeta: Option<PathBuf>) -> Pizarra {
         let mut z = Pizarra::default();
         if let Some(c) = &carpeta {
-            if let Some(a) = std::fs::read(c.join("config.json")).ok().and_then(|b| serde_json::from_slice::<Ajustes>(&b).ok()) {
+            if let Some(a) = crate::sistema::recordado(Some(c), "config.json").and_then(|b| serde_json::from_slice::<Ajustes>(&b).ok()) {
                 z.ajustes = a;
                 if z.ajustes.lapices.is_empty() {
                     z.ajustes.lapices = Ajustes::default().lapices;
                 }
             }
-            crate::i18n::pon(z.ajustes.ingles);
+            z.ajustes.idioma();
             z.capas = vec![Capa::nueva(1, l("Capa 1", "Layer 1").into())];
             z.nombre = l("Pizarra", "Whiteboard").into();
-            if let Some(a) = std::fs::read(c.join("pizarra.tiza")).ok().and_then(|b| crate::modelo::lee(&b)) {
+            if let Some(a) = crate::sistema::recordado(Some(c), "pizarra.tiza").and_then(|b| crate::modelo::lee(&b)) {
                 z.pon_archivo(a);
             }
         }
@@ -291,6 +360,21 @@ impl Pizarra {
         self.delante.clear();
         self.sucio = true;
     }
+    /// Los pasos guardados, para meter en ellos lo que hacen los demás.
+    pub fn pasos(&mut self) -> impl Iterator<Item = &mut Vec<Capa>> {
+        self.atras.iter_mut().chain(&mut self.delante).map(|e| &mut e.capas)
+    }
+    /// Objeto que se está escribiendo.
+    pub fn edita_a(&self) -> Option<u64> {
+        match &self.edicion {
+            Some(Edicion::Mate { id, .. } | Edicion::Texto { id, .. }) => Some(*id),
+            None => None,
+        }
+    }
+    /// Número de una capa nueva. En compañía, uno que no pueda coger otro a la vez.
+    fn id_capa(&mut self) -> u64 {
+        if self.sesion.is_some() { self.nuevo_id() } else { self.capas.iter().map(|c| c.id).max().unwrap_or(0) + 1 }
+    }
     pub fn puede(&self, rehace: bool) -> bool {
         if rehace { !self.delante.is_empty() } else { !self.atras.is_empty() }
     }
@@ -328,7 +412,7 @@ impl Pizarra {
     pub fn agrega(&mut self, r: Rect, cosa: Cosa) -> u64 {
         self.recuerda();
         let id = self.nuevo_id();
-        self.capa_mut().items.push(Arc::new(Item { id, pos: a2(r.min), tam: [r.width(), r.height()], fijo: false, cosa }));
+        self.capa_mut().items.push(Arc::new(Item { id, pos: a2(r.min), tam: [r.width(), r.height()], fijo: false, ficha: None, cosa }));
         id
     }
     pub fn borra(&mut self, ids: &[u64]) {
@@ -400,7 +484,7 @@ impl Pizarra {
     pub fn nueva_capa(&mut self) {
         self.cierra_edicion();
         self.recuerda();
-        let id = self.capas.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        let id = self.id_capa();
         let n = (1..).map(|k| format!("{} {k}", l("Capa", "Layer"))).find(|n| self.capas.iter().all(|c| c.nombre != *n)).unwrap_or_default();
         let mut c = Capa::nueva(id, n);
         c.fondo = self.capa().fondo.clone();
@@ -412,7 +496,7 @@ impl Pizarra {
         self.cierra_edicion();
         let Some(mut c) = self.capas.get(k).cloned() else { return };
         self.recuerda();
-        c.id = self.capas.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        c.id = self.id_capa();
         c.nombre += l(" (copia)", " (copy)");
         let v: Vec<Item> = c.items.iter().map(|i| (**i).clone()).collect();
         c.items = self.renumera(v, Vec2::ZERO).into_iter().map(Arc::new).collect();
@@ -441,7 +525,7 @@ impl Pizarra {
 
     // ------------------------------------------------------------ cálculo
     /// Orden de lectura: por renglones y de izquierda a derecha.
-    fn lectura(&self, i: &Item) -> (f32, f32) {
+    pub fn lectura(&self, i: &Item) -> (f32, f32) {
         let base = match &i.cosa {
             Cosa::Mate(f) => self.dibujos.get(&i.id).map_or(f.cuerpo * 0.8, |d| d.b.asc.min(i.tam[1])),
             _ => 0.0,
@@ -450,13 +534,14 @@ impl Pizarra {
     }
     /// Vuelve a calcular si ha cambiado algo que influya: fórmulas, celdas, cajas o su orden.
     pub fn calcula(&mut self) {
+        self.numera();
         let mut orden: Vec<Arc<Item>> = self.items().iter().filter(|i| matches!(i.cosa, Cosa::Mate(_) | Cosa::Hoja { .. } | Cosa::Nodo(_))).cloned().collect();
         orden.sort_by(|a, b| self.lectura(a).partial_cmp(&self.lectura(b)).unwrap_or(std::cmp::Ordering::Equal));
-        let mut clave = format!("{}|{:?}|{}|", self.capa().id, self.ajustes.forma, self.ajustes.ingles);
+        let mut clave = format!("{}|{:?}|{}|", self.capa().id, self.ajustes.forma.nucleo(), self.ajustes.ingles);
         for i in &orden {
             use std::fmt::Write as _;
             let _ = match &i.cosa {
-                Cosa::Mate(f) => writeln!(clave, "{}:{}|{}|{:?}", i.id, f.tex, f.unidad, f.forma),
+                Cosa::Mate(f) => writeln!(clave, "{}:{}|{}|{:?}", i.id, self.citas_puestas(&f.tex, 0), f.unidad, f.forma),
                 Cosa::Hoja { libro } => writeln!(clave, "{}:{:?}", i.id, libro.celdas),
                 Cosa::Nodo(n) => writeln!(clave, "{}:{n:?}", i.id),
                 _ => Ok(()),
@@ -488,7 +573,7 @@ impl Pizarra {
             .enumerate()
             .map(|(k, i)| {
                 let (nombres, cables) = match &i.cosa {
-                    Cosa::Mate(f) => (vacia.libres(&f.tex), vec![]),
+                    Cosa::Mate(f) => (vacia.libres(&self.citas_puestas(&f.tex, 0)), vec![]),
                     Cosa::Hoja { libro } => (libro.nombres(), vec![]),
                     Cosa::Nodo(n) => {
                         let suelto = n.puertos().into_iter().filter(|p| n.entradas.iter().all(|c| c.puerto != *p)).collect();
@@ -537,7 +622,7 @@ impl Pizarra {
         let mut n = 0;
         for i in orden {
             match &i.cosa {
-                Cosa::Mate(f) => lote.push((i.id, Pide { tex: f.tex.clone(), unidad: f.unidad.clone(), formato: f.forma.map(Forma::nucleo) })),
+                Cosa::Mate(f) => lote.push((i.id, Pide { tex: formula::pregunta(&self.citas_puestas(&f.tex, 0)).to_string(), unidad: f.unidad.clone(), formato: f.forma.map(Forma::nucleo) })),
                 Cosa::Hoja { libro } => {
                     self.lote(&mut h, &mut lote);
                     n += 1;
@@ -568,27 +653,30 @@ impl Pizarra {
         v.iter().enumerate().map(|(i, x)| (format!("{}{}", l("Hoja", "Sheet"), i + 1), x.id)).collect()
     }
     /// Columna de números de una referencia: «A1:A9» o «Hoja2!B1:B9».
-    fn rango(&self, s: &str) -> Option<Vec<f64>> {
+    fn rango(&self, s: &str) -> Option<strix_plot::fig::Serie> {
+        if let Some(c) = self.columna_de(s) {
+            return Some(c);
+        }
         let hs = self.hojas();
         let (id, r) = match s.split_once('!') {
             Some((n, r)) => (hs.iter().find(|h| h.0.eq_ignore_ascii_case(n.trim()))?.1, r),
             None => (hs.last()?.1, s),
         };
-        hoja::numeros(self.calc.celdas.get(&id)?, r)
+        hoja::numeros(self.calc.celdas.get(&id)?, r).map(Into::into)
     }
     /// Dibuja un gráfico para ponerlo sobre un color.
-    pub fn dibuja_fig(&mut self, id: u64, fig: &Fig, tam: Vec2, detras: egui::Color32) -> PlotRendered {
+    pub fn dibuja_fig(&mut self, id: u64, fig: &Fig, tam: Vec2, detras: egui::Color32) -> Arc<PlotRendered> {
         let mut f = con_latex(fig);
         f.detras = Some(crate::modelo::de32(detras));
         let mm = 0.264_583_33;
-        let clave = format!("{}|{tam:?}|{f:?}", self.calc.version);
+        let clave = format!("{}|{}|{tam:?}|{f:?}", self.calc.version, self.tablas.version);
         if let Some((k, r)) = self.grabados.get(&id)
             && *k == clave
         {
             return r.clone();
         }
         let amb = self.calc.nodos.get(&id).and_then(|r| r.ambito.as_ref()).unwrap_or(&self.calc.ambito);
-        let r = f.pinta(f64::from(tam.x) * mm, f64::from(tam.y) * mm, amb, &|s| self.rango(s));
+        let r = Arc::new(f.pinta(f64::from(tam.x) * mm, f64::from(tam.y) * mm, amb, &|s| self.rango(s)));
         self.grabados.insert(id, (clave, r.clone()));
         r
     }
@@ -656,7 +744,7 @@ impl Pizarra {
     pub fn nueva_mate(&mut self, p: Pos2, tex: &str) -> u64 {
         self.cierra_edicion();
         let id = self.agrega(Rect::from_min_size(p - vec2(0.0, CUERPO * 0.8), vec2(20.0, CUERPO * 1.3)), Cosa::Mate(Formula { tex: tex.into(), ..Formula::default() }));
-        self.edicion = Some(Edicion::Mate { id, ed: Escribe::de(tex, self.ajustes.visual), nueva: true });
+        self.edicion = Some(Edicion::Mate { id, ed: Escribe::de(tex, self.ajustes.visual && !crate::sistema::tactil()), nueva: true });
         self.sel.clear();
         self.cruz = None;
         id
@@ -682,13 +770,13 @@ impl Pizarra {
         let Some(i) = self.item(id) else { return };
         match &i.cosa {
             Cosa::Mate(Formula { tex, .. }) => {
-                let ed = Escribe::de(tex, self.ajustes.visual);
+                let ed = Escribe::de(tex, self.ajustes.visual && !crate::sistema::tactil());
                 self.recuerda();
                 self.sel.clear();
                 self.edicion = Some(Edicion::Mate { id, ed, nueva: false });
             }
             Cosa::Nodo(n) if n.clase.escribe() => {
-                let ed = Escribe::de(&n.tex, self.ajustes.visual);
+                let ed = Escribe::de(&n.tex, self.ajustes.visual && !crate::sistema::tactil());
                 self.recuerda();
                 self.sel = vec![id];
                 self.edicion = Some(Edicion::Mate { id, ed, nueva: false });
@@ -702,9 +790,19 @@ impl Pizarra {
                 self.sel = vec![id];
                 self.hoja = Some((id, hoja::Vista::default()));
             }
-            Cosa::Grafica { .. } | Cosa::Nodo(_) => {
+            Cosa::Marco { .. } => {
                 self.sel = vec![id];
-                self.ajustes.panel = true;
+                self.pon_panel(true);
+                self.foco_nombre = true;
+            }
+            Cosa::Documento { .. } => {
+                self.sel = vec![id];
+                self.abre_documento(id);
+            }
+            Cosa::Grafica { .. } => self.abre_estudio(id),
+            Cosa::Nodo(_) => {
+                self.sel = vec![id];
+                self.pon_panel(true);
             }
             _ => {}
         }
@@ -723,7 +821,8 @@ impl Pizarra {
         }
     }
     pub fn copia(&mut self) {
-        self.copiado = self.items().iter().filter(|i| self.sel.contains(&i.id)).map(|i| (**i).clone()).collect();
+        let v = self.con_contenido(&self.sel);
+        self.copiado = self.items().iter().filter(|i| v.contains(&i.id)).map(|i| (**i).clone()).collect();
     }
     /// Copias con identificadores nuevos, enlazadas entre sí como los originales.
     fn renumera(&mut self, v: Vec<Item>, d: Vec2) -> Vec<Item> {
@@ -796,13 +895,16 @@ impl Pizarra {
 
     // ------------------------------------------------------------ archivos
     pub fn serializa(&self) -> Option<Vec<u8>> {
-        crate::modelo::escribe(&self.nombre, self.activa, &self.capas, &self.docs)
+        crate::modelo::escribe(&self.nombre, self.activa, &self.capas, &self.docs, &self.fuentes)
     }
-    fn pon_archivo(&mut self, a: crate::modelo::Leido) {
+    pub fn pon_archivo(&mut self, a: crate::modelo::Leido) {
         self.edicion = None;
         self.capas = a.capas;
         self.activa = a.activa;
         self.docs = a.docs;
+        self.fuentes = a.fuentes;
+        self.tablas = Default::default();
+        self.estudio = None;
         self.nombre = a.nombre;
         // Cada objeto tiene un número único en todo el documento.
         self.sig = self.capas.iter().flat_map(|c| &c.items).map(|i| i.id).max().unwrap_or(0).min(1 << 60);
@@ -828,23 +930,29 @@ impl Pizarra {
         self.sucio = false;
     }
     pub fn vacia(&mut self) {
-        self.pon_archivo(crate::modelo::Leido { nombre: l("Pizarra", "Whiteboard").into(), activa: 0, capas: vec![Capa::nueva(1, l("Capa 1", "Layer 1").into())], docs: BTreeMap::new() });
+        self.pon_archivo(crate::modelo::Leido { nombre: l("Pizarra", "Whiteboard").into(), activa: 0, capas: vec![Capa::nueva(1, l("Capa 1", "Layer 1").into())], docs: BTreeMap::new(), fuentes: BTreeMap::new() });
         self.ruta = None;
         self.sucio = true;
     }
-    pub fn abre(&mut self, ctx: &egui::Context) {
-        if let Some(p) = rfd::FileDialog::new().add_filter(l("Pizarra", "Whiteboard"), &["tiza", "encerado", "pizarra"]).pick_file() {
-            self.abre_ruta(ctx, p);
-        }
-    }
     pub fn abre_ruta(&mut self, ctx: &egui::Context, p: PathBuf) {
-        let a = std::fs::metadata(&p).ok().filter(|m| m.len() <= 1 << 30).and_then(|_| std::fs::read(&p).ok()).and_then(|b| crate::modelo::lee(&b));
-        match a {
-            Some(a) => {
-                self.pon_archivo(a);
-                self.pon_ruta(p);
+        let b = std::fs::metadata(&p).ok().filter(|m| m.len() <= 1 << 30).and_then(|_| std::fs::read(&p).ok()).unwrap_or_default();
+        self.abre_bytes(ctx, &b, Some(p), "");
+    }
+    /// Abre una pizarra ya leída. `nombre` es el del archivo, si no se sabe su ruta.
+    pub fn abre_bytes(&mut self, ctx: &egui::Context, b: &[u8], ruta: Option<PathBuf>, nombre: &str) {
+        let Some(a) = crate::modelo::lee(b) else {
+            self.di(ctx, l("No se puede abrir: no es una pizarra válida", "Can't open: not a valid whiteboard"));
+            return;
+        };
+        self.pon_archivo(a);
+        self.ruta = None;
+        match ruta {
+            Some(p) => self.pon_ruta(p),
+            None => {
+                if let Some((n, _)) = nombre.rsplit_once('.').filter(|n| !n.0.is_empty()) {
+                    self.nombre = n.into();
+                }
             }
-            None => self.di(ctx, l("No se puede abrir: no es una pizarra válida", "Can't open: not a valid whiteboard")),
         }
     }
     fn pon_ruta(&mut self, p: PathBuf) {
@@ -857,35 +965,47 @@ impl Pizarra {
         self.ruta = Some(p).filter(|p| p.extension().is_some_and(|e| e == "tiza" || e == "encerado"));
     }
     pub fn guarda(&mut self, ctx: &egui::Context, como: bool) -> bool {
+        use crate::sistema::Guardado as G;
         self.cierra_edicion();
-        let p = self.ruta.clone().filter(|_| !como).or_else(|| rfd::FileDialog::new().add_filter(l("Pizarra", "Whiteboard"), &["tiza"]).set_file_name(format!("{}.tiza", self.nombre)).save_file());
-        let Some(p) = p else { return false };
-        let ok = self.serializa().is_some_and(|b| escribe_seguro(&p, &b));
-        self.di(ctx, if ok { l("Guardada", "Saved") } else { l("No se ha podido guardar", "Couldn't save") });
-        if ok {
-            self.pon_ruta(p);
-            self.sucio = false;
+        let hecho = match (self.ruta.clone().filter(|_| !como), self.serializa()) {
+            (_, None) => G::Mal,
+            (Some(p), Some(b)) => if escribe_seguro(&p, &b) { G::Bien(Some(p)) } else { G::Mal },
+            (None, Some(b)) => crate::sistema::guarda(&format!("{}.tiza", crate::exporta::limpio(&self.nombre)), l("Pizarra", "Whiteboard"), "tiza", &b),
+        };
+        match hecho {
+            G::Cancelado => return false,
+            G::Mal => {
+                self.di(ctx, l("No se ha podido guardar", "Couldn't save"));
+                return false;
+            }
+            G::Bien(p) => {
+                self.di(ctx, l("Guardada", "Saved"));
+                if let Some(p) = p {
+                    self.pon_ruta(p);
+                }
+                self.sucio = false;
+            }
         }
-        ok
+        true
     }
     /// Copia de seguridad del trabajo en curso.
     pub fn autoguarda(&mut self, t: f64, ya: bool) {
-        if !self.sucio || !ya && t - self.guardado_en < 3.0 {
+        if self.ajena() || !self.sucio || !ya && t - self.guardado_en < 3.0 {
             return;
         }
         self.guardado_en = t;
-        if let (Some(c), Some(b)) = (self.carpeta.clone(), self.serializa())
-            && std::fs::create_dir_all(&c).is_ok()
-            && escribe_seguro(&c.join("pizarra.tiza"), &b)
+        if self.carpeta.is_some()
+            && let Some(b) = self.serializa()
+            && crate::sistema::recuerda(self.carpeta.as_deref(), "pizarra.tiza", &b)
         {
             self.sucio = self.ruta.is_some();
         }
     }
     pub fn guarda_ajustes(&self) {
-        if let (Some(c), Ok(b)) = (&self.carpeta, serde_json::to_vec_pretty(&self.ajustes))
-            && std::fs::create_dir_all(c).is_ok()
+        if self.carpeta.is_some()
+            && let Ok(b) = serde_json::to_vec_pretty(&self.ajustes)
         {
-            escribe_seguro(&c.join("config.json"), &b);
+            crate::sistema::recuerda(self.carpeta.as_deref(), "config.json", &b);
         }
     }
     /// Añade una imagen (PNG, JPEG…) centrada en `c`.
@@ -904,65 +1024,6 @@ impl Pizarra {
         let id = self.agrega(Rect::from_center_size(c, vec2(w as f32, h as f32) * k), Cosa::Imagen { datos: d });
         self.sel = vec![id];
         true
-    }
-    /// Pone todas las páginas de un PDF, en columnas, a partir de `en`.
-    pub fn pdf(&mut self, b: &[u8], en: Pos2) -> Option<usize> {
-        use base64::Engine as _;
-        let tam = crate::pdf::medidas(b)?;
-        self.recuerda();
-        let doc = format!("d{}", self.nuevo_id());
-        self.docs.insert(doc.clone(), base64::engine::general_purpose::STANDARD.encode(b).into());
-        // Hasta doce páginas, en una columna; con más, varias columnas para no hacer una tira.
-        let n = tam.len();
-        let filas = if n <= 12 { n } else { (n as f32).sqrt().ceil() as usize };
-        let ancho = tam.iter().map(|t| t[0]).fold(0.0, f32::max);
-        let (mut x, mut y) = (en.x, en.y);
-        self.sel.clear();
-        for (k, t) in tam.iter().enumerate() {
-            if k > 0 && k % filas == 0 {
-                (x, y) = (x + ancho + 32.0, en.y);
-            }
-            let id = self.nuevo_id();
-            self.sel.push(id);
-            let it = Item { id, pos: [x, y], tam: *t, fijo: false, cosa: Cosa::Pagina { doc: doc.clone(), n: k as u32 } };
-            self.capa_mut().items.push(Arc::new(it));
-            y += t[1] + 24.0;
-        }
-        Some(n)
-    }
-    /// Mete un archivo soltado o elegido.
-    pub fn importa(&mut self, ctx: &egui::Context, p: &std::path::Path, en: Pos2) {
-        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        if matches!(ext.as_str(), "tiza" | "encerado" | "pizarra") {
-            self.abre_ruta(ctx, p.to_path_buf());
-            return;
-        }
-        let Ok(b) = std::fs::read(p) else {
-            self.di(ctx, l("No se puede leer el archivo", "Can't read the file"));
-            return;
-        };
-        let ok = if b.starts_with(b"%PDF") || ext == "pdf" {
-            let n = self.pdf(&b, en);
-            if let Some(n) = n {
-                self.di(ctx, format!("{n} {}", if n == 1 { l("página", "page") } else { l("páginas", "pages") }));
-                let ids = self.sel.clone();
-                let r = self.items().iter().filter(|i| ids.contains(&i.id)).take(1).map(|i| i.rect()).reduce(Rect::union);
-                self.encuadra_en(r, 1.4);
-            }
-            n.is_some()
-        } else {
-            self.imagen(&b, en)
-        };
-        if !ok {
-            self.di(ctx, l("No se reconoce el archivo: vale un PDF o una imagen", "Unknown file: use a PDF or an image"));
-        }
-    }
-    pub fn elige_archivo(&mut self, ctx: &egui::Context) {
-        let v = rfd::FileDialog::new().add_filter(l("PDF e imágenes", "PDF and images"), &["pdf", "png", "jpg", "jpeg", "webp", "bmp", "gif"]).pick_files();
-        let c = self.cam().de(self.libre.left_top() + vec2(40.0, 40.0));
-        for (k, p) in v.unwrap_or_default().iter().enumerate() {
-            self.importa(ctx, p, c + vec2(k as f32 * 40.0, k as f32 * 40.0));
-        }
     }
     /// Órdenes para las pruebas: `{"do": "...", …}`.
     pub fn orden(&mut self, p: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -988,7 +1049,7 @@ impl Pizarra {
             }
             "archivo" => {
                 let b = std::fs::read(s("ruta")).map_err(|e| e.to_string())?;
-                let ok = if b.starts_with(b"%PDF") { self.pdf(&b, en).is_some() } else { self.imagen(&b, en) };
+                let ok = if b.starts_with(b"%PDF") { self.pdf(&b, en, &(0..500).collect::<Vec<_>>()).is_some() } else { self.imagen(&b, en) };
                 return if ok { Ok(serde_json::json!({ "id": self.sig })) } else { Err("archivo".into()) };
             }
             "cable" => return if self.cablea(n("de", 0.0) as u64, id, &s("puerto")) { Ok(serde_json::Value::Null) } else { Err("cable".into()) },
@@ -1000,6 +1061,36 @@ impl Pizarra {
                 }
                 return Ok(serde_json::json!({ "id": id }));
             }
+            "comparte" => {
+                let ctx = egui::Context::default();
+                self.comparte(&ctx);
+            }
+            "entra" => self.entra(&egui::Context::default(), &s("enlace")),
+            "sal" => self.sal(sesion::Motivo::Cerrada),
+            "enlaces" => return self.enlaces().ok_or("aún no".into()),
+            "ajustes" => {
+                let mut a = serde_json::to_value(&self.ajustes).map_err(|e| e.to_string())?;
+                if let (Some(a), Some(b)) = (a.as_object_mut(), p.get("con").and_then(serde_json::Value::as_object)) {
+                    a.extend(b.clone());
+                }
+                self.ajustes = serde_json::from_value(a).map_err(|e| e.to_string())?;
+                self.ajustes.idioma();
+            }
+            "ficha" => {
+                let f = serde_json::from_value(p.get("ficha").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
+                self.muta(id).ok_or("id")?.ficha = Some(Box::new(f));
+            }
+            "sel" => self.sel = p.get("ids").and_then(serde_json::Value::as_array).map(|v| v.iter().filter_map(serde_json::Value::as_u64).collect()).unwrap_or_default(),
+            "accion" => {
+                let ctx = egui::Context::default();
+                self.accion(&ctx, &s("id"));
+            }
+            "llega" => {
+                let b = std::fs::read(s("ruta")).map_err(|e| e.to_string())?;
+                let nombre = std::path::Path::new(&s("ruta")).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let para = if p.get("tarjeta").is_some() { crate::sistema::Para::Tarjeta(en) } else { crate::sistema::Para::Importar(en) };
+                self.cola.lock().map_err(|e| e.to_string())?.push(crate::sistema::Llega { para, nombre, ruta: None, bytes: b });
+            }
             "capa" => self.nueva_capa(),
             "ir" => self.cambia_capa(n("n", 0.0) as usize),
             "fondo" => self.capa_mut().fondo = serde_json::from_value(p.get("fondo").cloned().unwrap_or_default()).map_err(|e| e.to_string())?,
@@ -1007,7 +1098,7 @@ impl Pizarra {
             "edita" => self.edita(id),
             "elige" => self.sel = if id == 0 { vec![] } else { vec![id] },
             "encuadra" => self.encuadra(),
-            "panel" => self.ajustes.panel = n("n", 1.0) > 0.0,
+            "panel" => self.pon_panel(n("n", 1.0) > 0.0),
             "oscuro" => self.ajustes.oscuro = n("n", 1.0) > 0.0,
             "unidades" => self.unidades.abierta = true,
             "regla" => self.regla = Some(Regla::nueva(n("n", 0.0) as u8, en)),
@@ -1096,23 +1187,39 @@ impl Pizarra {
             self.dibujos.values_mut().for_each(|d| d.clave.clear());
         }
         let mut nuevos: Vec<(u64, Vec2, f32)> = vec![];
+        let con_relleno = self.items().iter().any(|i| matches!(i.cosa, Cosa::Marco { fondo: Some(_), .. }));
         for k in 0..self.items().len() {
             let i = self.items()[k].clone();
             let editando = matches!(&self.edicion, Some(Edicion::Mate { id, .. }) if *id == i.id);
+            let fondo = if con_relleno { self.fondo_en(&i, fondo) } else { fondo };
             match &i.cosa {
                 Cosa::Mate(f) => {
                     if editando {
                         continue;
                     }
-                    let s = self.calc.salidas.get(&i.id);
-                    let clave = format!("{f:?}{fondo:?}{:?}", s.map(|s| (&s.tex, &s.error, &s.pasos)));
+                    let s = self.calc.salidas.get(&i.id).filter(|_| f.resuelve());
+                    let tex = self.citas_vistas(&f.tex);
+                    let numero = self.citas.numeros.get(&i.id);
+                    let nota = i.ficha.as_ref().filter(|x| x.ver && !x.nota.trim().is_empty()).map(|x| x.nota.as_str());
+                    let clave = format!("{f:?}{tex}{numero:?}{nota:?}{fondo:?}{:?}", s.map(|s| (&s.tex, &s.error, &s.pasos)));
                     let antes = self.dibujos.get(&i.id);
                     if antes.is_some_and(|d| d.clave == clave) {
                         continue;
                     }
                     let c = crate::modelo::sobre(f.color, fondo);
                     let res = f.color_res.map_or(c, |k| crate::modelo::sobre(k, fondo));
-                    let b = formula::completa(ctx, &f.tex, s, f.pasos, f.cuerpo, c, res);
+                    let mut b = formula::completa(ctx, if s.is_some() { formula::pregunta(&tex) } else { &tex }, s, f.pasos, f.cuerpo, c, res);
+                    let suave = c.gamma_multiply(0.65);
+                    let llano = |s: &str| format!("\\text{{{}}}", s.replace(['{', '}', '\\', '$'], ""));
+                    if let Some(n) = numero {
+                        let x = b.w + f.cuerpo * 1.8;
+                        b.mete(formula::linea(ctx, &llano(n), f.cuerpo * 0.9, suave), x, 0.0);
+                    }
+                    if let Some(n) = nota {
+                        let d = formula::linea(ctx, &llano(n), f.cuerpo * 0.72, suave);
+                        let y = b.desc + d.asc + f.cuerpo * 0.3;
+                        b.mete(d, 0.0, y);
+                    }
                     // El renglón no se mueve aunque la fórmula crezca hacia arriba.
                     let dy = antes.map_or(0.0, |d| d.b.asc - b.asc);
                     nuevos.push((i.id, vec2(b.w.max(12.0), b.asc + b.desc), dy));
@@ -1120,6 +1227,8 @@ impl Pizarra {
                     self.dibujos.insert(i.id, Calculada { clave, b, error });
                 }
                 Cosa::Texto { texto, ancho } => {
+                    let cita = if matches!(&self.edicion, Some(Edicion::Texto { id, .. }) if *id == i.id) { None } else { self.citas_texto(texto) };
+                    let texto = cita.as_ref().unwrap_or(texto);
                     let j = crate::texto::compone(ctx, texto, if texto.texto.is_empty() { " " } else { &texto.texto }, 1.0, ancho.unwrap_or(f32::INFINITY), fondo);
                     let g = ctx.fonts_mut(|f| f.layout_job(j));
                     let q = vec2(ancho.unwrap_or(g.size().x).max(g.size().x) + 6.0, g.size().y + 4.0);
