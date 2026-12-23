@@ -3,3 +3,4 @@
 egui-*/**/tests/snapshots/
 egui-*/examples/**/*.png
 /Tiza.exe
+/Tiza_*-setup.exe

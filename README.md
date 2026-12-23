@@ -12,8 +12,8 @@ Escribes una fórmula donde quieras, pulsas Intro y Tiza la compone. Si acaba en
 | | |
 |---|---|
 | **Web** | [lorgioo.github.io/Tiza](https://lorgioo.github.io/Tiza/). No hay que instalar nada ni registrarse, y tu trabajo se queda en tu navegador. |
-| **Windows** | [Tiza-windows-x86_64.exe](https://github.com/LorGIOO/Tiza/releases/latest/download/Tiza-windows-x86_64.exe). Se abre directamente. No está firmado, así que Windows puede avisar la primera vez. |
-| **Linux** | [Tiza-linux-x86_64](https://github.com/LorGIOO/Tiza/releases/latest/download/Tiza-linux-x86_64). Dale permiso de ejecución con `chmod +x Tiza-linux-x86_64` y ábrelo. |
+| **Windows** | Descarga el instalador `Tiza_…_x64-setup.exe` de la [última versión](https://github.com/LorGIOO/Tiza/releases/latest) y ábrelo. Deja Tiza en el menú Inicio y, si quieres, en el escritorio. No pide permisos de administrador. No está firmado, así que Windows puede avisar la primera vez. |
+| **Linux** | En la [última versión](https://github.com/LorGIOO/Tiza/releases/latest): `.deb` para Debian y Ubuntu, `.rpm` para Fedora, y `.AppImage` para las demás, que se abre sin instalar. |
 | **Android** | [Tiza-android.apk](https://github.com/LorGIOO/Tiza/releases/latest/download/Tiza-android.apk), para Android 10 o posterior. El móvil te pedirá permiso para instalar apps de fuera de la tienda. |
 
 ## Qué hace
@@ -44,7 +44,7 @@ F1 enseña los atajos de teclado, que se pueden cambiar. Las pizarras se guardan
 
 ## Compartir una pizarra
 
-El botón de las dos personas, arriba a la derecha, da un enlace para editar y otro que sólo deja mirar. Quien lo abra entra desde el navegador, sin instalar nada, o lo pega en su app. Cada uno ve el puntero de los demás y los cambios al momento. Quien comparte acepta a cada persona, le cambia el permiso o la echa cuando quiera.
+El botón de las dos personas, arriba a la derecha, da un enlace para editar y otro que sólo deja mirar. Quien lo abra entra desde el navegador, sin instalar nada, o lo pega en la pizarra de su app. Cada uno ve el puntero de los demás y los cambios al momento. Quien comparte acepta a cada persona, le cambia el permiso o la echa cuando quiera.
 
 Cómo se protege:
 
@@ -63,7 +63,7 @@ Necesitas Rust 1.95.0 para MSVC, Visual Studio Build Tools y el Windows SDK. En 
 ./compilar.ps1
 ```
 
-Deja `Tiza.exe` en esta misma carpeta. Para pasar las pruebas, `./compilar.ps1 test`. En Linux, `cargo +1.95.0 build --release -p tiza` desde `app`; los paquetes que hacen falta están en [publica.yml](.github/workflows/publica.yml).
+Deja `Tiza.exe` en esta misma carpeta. `./compilar.ps1 instalador` hace además el instalador, con [NSIS](https://nsis.sourceforge.io/) 3. Para pasar las pruebas, `./compilar.ps1 test`. En Linux, `cargo +1.95.0 build --release -p tiza` desde `app`; los paquetes que hacen falta están en [publica.yml](.github/workflows/publica.yml).
 
 La web se hace con `bash web/compila.sh <carpeta>` y se publica sola con cada cambio. La app de Android, con `python android/compila.py`, a partir de la web ya hecha.
 
@@ -73,6 +73,7 @@ La web se hace con `bash web/compila.sh <carpeta>` y se publica sola con cada ca
 | `app/crates/plot`, `app/crates/calc` | Los gráficos y las hojas de cálculo |
 | `app/crates/datos`, `app/crates/sesion` | La lectura de datos y las pizarras compartidas |
 | `web`, `android` | La página y la app de Android |
+| `instalador` | El instalador de Windows y los paquetes de Linux |
 | `nucleo` | El motor de cálculo |
 | `calculo`, `gridcraft-main`, `egui-…`, `winit-…` | Bibliotecas de las que depende |
 

@@ -808,6 +808,9 @@ impl Pizarra {
                 }
                 self.fila_color(ui, l("Color", "Colour"), Some(color), false, |x, c| if let (Cosa::Trazo { color, .. }, Some(c)) = (&mut x.cosa, c) { *color = c });
                 self.fila_grosor(ui, grosor, |x, g| if let Cosa::Trazo { grosor, .. } = &mut x.cosa { *grosor = g });
+                if tinta == Tinta::Flecha {
+                    self.fila_altura(ui);
+                }
             }
             Cosa::Forma { forma, relleno, borde, grosor, .. } => {
                 self.fila_color(ui, l("Relleno", "Fill"), relleno, true, |x, c| if let Cosa::Forma { relleno, .. } = &mut x.cosa { *relleno = c });
@@ -853,7 +856,8 @@ impl Pizarra {
                     self.cambia(|x| if let Cosa::Nota { color, .. } = &mut x.cosa { *color = c });
                 }
             }
-            Cosa::Conector { tipo, puntas, color, grosor, .. } => {
+            Cosa::Conector { tipo, puntas, color, grosor, ref pasos, .. } => {
+                let doblado = !pasos.is_empty();
                 let mut k = tipo;
                 if kit::opciones(ui, &mut k, &[(0, l("Recto", "Straight")), (1, l("Codo", "Elbow")), (2, l("Curvo", "Curved"))]) {
                     self.tipo_conector = k;
@@ -865,6 +869,10 @@ impl Pizarra {
                 }
                 self.fila_color(ui, l("Color", "Colour"), Some(color), false, |x, c| if let (Cosa::Conector { color, .. }, Some(c)) = (&mut x.cosa, c) { *color = c });
                 self.fila_grosor(ui, grosor, |x, g| if let Cosa::Conector { grosor, .. } = &mut x.cosa { *grosor = g });
+                self.fila_altura(ui);
+                if doblado && kit::texto(ui, l("Quitarle la forma", "Reset shape"), false, ui.available_width()).clicked() {
+                    self.cambia(|x| if let Cosa::Conector { pasos, .. } = &mut x.cosa { pasos.clear() });
+                }
             }
             Cosa::Mate(f) => {
                 self.fila_color(ui, l("Color", "Colour"), Some(f.color), false, |x, c| if let (Cosa::Mate(f), Some(c)) = (&mut x.cosa, c) { f.color = c });
@@ -959,6 +967,13 @@ impl Pizarra {
         let (mut a, b): (Vec<_>, Vec<_>) = c.items.drain(..).partition(|i| s.contains(&i.id) != delante);
         a.extend(b);
         c.items = a;
+    }
+    /// Por delante o por detrás de lo demás.
+    fn fila_altura(&mut self, ui: &mut Ui) {
+        let mut k = self.altura();
+        if kit::opciones(ui, &mut k, &[(Some(true), l("Por delante", "In front")), (Some(false), l("Por detrás", "Behind"))]) && let Some(d) = k {
+            self.ordena(d);
+        }
     }
     fn fila_color(&mut self, ui: &mut Ui, s: &str, c: Option<crate::modelo::Rgb3>, nada: bool, f: impl Fn(&mut crate::modelo::Item, Option<crate::modelo::Rgb3>)) {
         if let Some(c) = kit::fila(ui, s, |ui| kit::color(ui, s, c, nada, true)) {
@@ -1055,12 +1070,19 @@ impl Pizarra {
         let (ali, inter) = self.rico(id).map_or((0, 1.2), |r| (r.alinea, r.interlinea));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            for (k, ic, tip) in [(0, "izq", l("A la izquierda", "Left")), (1, "centro", l("Centrado", "Centre")), (2, "der", l("A la derecha", "Right"))] {
+            for (k, ic, tip) in [(0, "izq", l("A la izquierda", "Left")), (1, "centro", l("Centrado", "Centre")), (2, "der", l("A la derecha", "Right")), (3, "justifica", l("Justificado", "Justified"))] {
                 if kit::boton(ui, ic, tip, ali == k, 27.0).clicked() {
                     self.recuerda();
                     for i in self.sel.clone() {
                         if let Some(r) = self.rico_mut(i) {
                             r.alinea = k;
+                        }
+                        // Sin un ancho no hay márgenes a los que llegar.
+                        if k == 3
+                            && let Some(i) = self.muta(i)
+                            && let Cosa::Texto { ancho: a @ None, .. } = &mut i.cosa
+                        {
+                            *a = Some((i.tam[0] - 6.0).clamp(320.0, 520.0));
                         }
                     }
                 }

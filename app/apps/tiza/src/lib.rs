@@ -6,6 +6,7 @@ mod compartida;
 mod estudio;
 mod exporta;
 mod fichas;
+mod flechas;
 mod fondo;
 mod formula;
 mod fuentes;
@@ -117,12 +118,8 @@ fn pegada(_: &egui::Context) -> Option<Vec<u8>> {
 /// Imagen del portapapeles al pulsar Ctrl+V.
 #[cfg(not(target_arch = "wasm32"))]
 fn pegada(ctx: &egui::Context) -> Option<Vec<u8>> {
-    let pide = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::V) && !i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
-    if !pide {
-        return None;
-    }
-    let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
-    let m = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())?;
+    let img = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::PasteImage(m) = e { Some(m.clone()) } else { None }))?;
+    let m = image::RgbaImage::from_raw(img.size[0] as u32, img.size[1] as u32, img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect())?;
     let mut o = std::io::Cursor::new(vec![]);
     m.write_to(&mut o, image::ImageFormat::Png).ok()?;
     Some(o.into_inner())

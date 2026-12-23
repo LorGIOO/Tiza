@@ -1,7 +1,7 @@
 //! Capturas de la app sin abrir ventana: `cargo run -p tiza --example tiro -- guion.jsonl`.
 //!
 //! Cada línea del guion es un paso: `{"do": …}` (órdenes de la pizarra), `{"click": [x, y]}`,
-//! `{"dbl": …}`, `{"drag": [x0, y0, x1, y1]}`, `{"right": …}`, `{"text": "…"}`, `{"key": "Enter"}`,
+//! `{"dbl": …}`, `{"drag": [x0, y0, x1, y1]}`, `{"sujeta": […]}` (sin soltar), `{"suelta": [x, y]}`, `{"right": …}`, `{"text": "…"}`, `{"key": "Enter"}`,
 //! `{"wait": ms}`, `{"exporta": "svg", "a": "ruta"}` y `{"shot": "ruta.png"}`.
 use egui::{Event, Modifiers, PointerButton, pos2, vec2};
 
@@ -72,7 +72,7 @@ fn main() {
                 h.step();
                 std::thread::sleep(std::time::Duration::from_millis(30));
             }
-        } else if let Some((k, q)) = ["click", "dbl", "drag", "right", "mueve"].iter().find_map(|k| l.get(*k).and_then(|v| v.as_array()).map(|q| (*k, q))) {
+        } else if let Some((k, q)) = ["click", "dbl", "drag", "sujeta", "suelta", "right", "mueve"].iter().find_map(|k| l.get(*k).and_then(|v| v.as_array()).map(|q| (*k, q))) {
             let q: Vec<f32> = q.iter().filter_map(serde_json::Value::as_f64).map(|x| x as f32).collect();
             let (a, b) = (pos2(q[0], q[1]), pos2(q[q.len() - 2], q[q.len() - 1]));
             let button = if k == "right" { PointerButton::Secondary } else { PointerButton::Primary };
@@ -80,6 +80,10 @@ fn main() {
                 h.ctx.options_mut(|o| o.input_options.max_double_click_delay = 3.0);
             }
             evento(&mut h, Event::PointerMoved(a), m);
+            if k == "suelta" {
+                evento(&mut h, Event::PointerButton { pos: b, button, pressed: false, modifiers: m }, m);
+                continue;
+            }
             for _ in 0..match k { "dbl" => 2, "mueve" => 0, _ => 1 } {
                 evento(&mut h, Event::PointerButton { pos: a, button, pressed: true, modifiers: m }, m);
                 if q.len() > 2 {
@@ -91,7 +95,9 @@ fn main() {
                         }
                     }
                 }
-                evento(&mut h, Event::PointerButton { pos: b, button, pressed: false, modifiers: m }, m);
+                if k != "sujeta" {
+                    evento(&mut h, Event::PointerButton { pos: b, button, pressed: false, modifiers: m }, m);
+                }
             }
             h.run_steps(3);
         } else if let Some(t) = l.get("text").and_then(|v| v.as_str()) {

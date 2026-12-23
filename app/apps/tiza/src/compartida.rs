@@ -19,7 +19,9 @@ use std::sync::Arc;
 /// Dirección de la pizarra en la web: el enlace la abre allí, y en la app instalada se pega.
 pub(crate) const WEB: &str = "https://lorgioo.github.io/Tiza/";
 /// Entre un envío y el siguiente.
-const PASO: f64 = 0.07;
+const PASO: f64 = 1.0 / 30.0;
+/// Lo que tarda en apagarse el rastro del láser.
+const RASTRO: f64 = 1.1;
 const MAX_ITEMS: usize = 100_000;
 const MAX_DOCS: usize = 400 << 20;
 
@@ -58,6 +60,41 @@ pub(crate) struct Puntero {
     #[serde(default)]
     laser: bool,
 }
+/// Lo que alguien tiene entre manos y aún no es un cambio de la pizarra.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+enum Que {
+    #[default]
+    Nada,
+    /// Un recuadro que se está abriendo: para elegir, o una forma nueva.
+    Area { r: [f32; 4], forma: Option<u8> },
+    /// Un lazo, un conector o un arco.
+    Linea(Vec<[f32; 2]>),
+    /// Renglones que se están subrayando.
+    Franjas(Vec<[f32; 4]>),
+    /// Una fórmula a medio escribir.
+    Escribe { id: u64, tex: String },
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Hace {
+    quien: u32,
+    capa: u64,
+    /// Los objetos que tiene elegidos.
+    sel: Vec<u64>,
+    que: Que,
+}
+impl Hace {
+    fn sano(&self) -> bool {
+        let bien = |v: &[f32]| v.iter().all(|x| x.is_finite() && x.abs() < 1e8);
+        self.sel.len() <= 1000
+            && match &self.que {
+                Que::Nada => true,
+                Que::Area { r, forma } => bien(r) && forma.is_none_or(|f| usize::from(f) < crate::iconos::FORMAS.len()),
+                Que::Linea(v) => v.len() <= 5000 && v.iter().all(|p| bien(p)),
+                Que::Franjas(v) => v.len() <= 2000 && v.iter().all(|p| bien(p)),
+                Que::Escribe { tex, .. } => tex.len() < 20_000,
+            }
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 enum Msg {
     Estado { nombre: String, capas: Vec<Cabeza>, activa: u64, fuentes: BTreeMap<String, String> },
@@ -68,7 +105,8 @@ enum Msg {
     Gente(Vec<Persona>),
     Punteros(Vec<Puntero>),
     /// Trazo a medio hacer: los puntos nuevos a partir de `desde`.
-    Trazo { quien: u32, capa: u64, tinta: Tinta, color: Rgb3, grosor: f32, desde: usize, pts: Vec<[f32; 2]>, fin: bool },
+    Trazo { quien: u32, capa: u64, tinta: Tinta, color: Rgb3, grosor: f32, desde: usize, pts: Vec<[f32; 2]>, fin: bool, #[serde(default)] item: Option<u64> },
+    Hace(Hace),
 }
 /// Los objetos con cambios propios que quien comparte aún no ha visto.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -85,6 +123,10 @@ struct Trazo {
     color: Rgb3,
     grosor: f32,
     pts: Vec<Pos2>,
+    /// Los puntos que ya se han enseñado: llegan a tandas y se ven avanzar seguidos.
+    visto: f32,
+    /// Cuándo se acabó, y el objeto que lo sustituye.
+    fin: Option<(f64, Option<u64>)>,
 }
 #[derive(Clone, Default)]
 struct Sombra {
@@ -122,9 +164,16 @@ pub(crate) struct Compartida {
     visto: HashMap<u32, u64>,
     pendientes: HashMap<Toca, u64>,
     punteros: HashMap<u32, (Puntero, Pos2, f64)>,
-    trazos: HashMap<u32, Trazo>,
+    trazos: HashMap<u32, Vec<Trazo>>,
+    hacen: HashMap<u32, Hace>,
+    /// Por dónde ha pasado el láser de cada uno.
+    rastros: HashMap<u32, Vec<(Pos2, f64)>>,
+    hago: Option<Hace>,
     mio: Option<Puntero>,
-    trazado: usize,
+    /// Puntos ya mandados del trazo en marcha, y el último.
+    trazado: (usize, Pos2),
+    /// Hasta cuándo esperan los cambios: los grandes, más espaciados.
+    espera: f64,
     ultimo: f64,
     /// Cuándo se contó por última vez dónde está el puntero.
     dicho: f64,
@@ -140,6 +189,13 @@ pub(crate) struct Ventana {
     fin: Option<Motivo>,
     previa: Option<Previa>,
     copiado: f64,
+    /// Se ha llegado con un enlace: sólo falta decir quién eres.
+    invitado: bool,
+}
+impl Ventana {
+    pub fn invita(&mut self, enlace: String) {
+        (self.enlace, self.abierta, self.invitado, self.fin) = (enlace, true, true, None);
+    }
 }
 fn cabezas(v: &[Capa]) -> Vec<Cabeza> {
     v.iter().map(|c| Cabeza { id: c.id, nombre: c.nombre.clone(), fondo: c.fondo.clone() }).collect()
@@ -295,8 +351,12 @@ impl Pizarra {
             pendientes: HashMap::new(),
             punteros: HashMap::new(),
             trazos: HashMap::new(),
+            hacen: HashMap::new(),
+            rastros: HashMap::new(),
+            hago: None,
             mio: None,
-            trazado: 0,
+            trazado: (0, Pos2::ZERO),
+            espera: 0.0,
             ultimo: 0.0,
             dicho: 0.0,
             primera: false,
@@ -338,7 +398,14 @@ impl Pizarra {
                 Suceso::Sale { quien } => {
                     s.llaman.retain(|p| p.id != quien);
                     s.punteros.remove(&quien);
-                    s.trazos.remove(&quien);
+                    // Lo que dejó a medio escribir no se pierde.
+                    if let Some(Hace { que: Que::Escribe { id, tex }, .. }) = s.hacen.get(&quien)
+                        && !tex.trim().is_empty()
+                        && self.edita_a() != Some(*id)
+                    {
+                        self.pon_tex(*id, tex.clone());
+                    }
+                    s.olvida(quien);
                     s.visto.remove(&quien);
                     if s.gente.iter().any(|p| p.id == quien) {
                         s.gente.retain(|p| p.id != quien);
@@ -368,10 +435,35 @@ impl Pizarra {
             }
         }
         // Los demás se ven moverse con suavidad aunque sólo llegue una posición de cada pocas.
-        for (p, q, _) in s.punteros.values_mut() {
+        let dt = ctx.input(|i| i.stable_dt).min(0.1);
+        let k = 1.0 - (-dt / 0.035).exp();
+        for (id, (p, q, _)) in &mut s.punteros {
             let m = pos2(p.p[0], p.p[1]);
             if q.distance(m) > 0.3 {
-                *q += (m - *q) * 0.35;
+                *q += (m - *q) * k;
+                ctx.request_repaint();
+            }
+            let v = s.rastros.entry(*id).or_default();
+            v.retain(|x| ahora - x.1 < RASTRO);
+            if p.laser {
+                v.push((*q, ahora));
+            }
+            if !v.is_empty() {
+                ctx.request_repaint();
+            }
+        }
+        let hay = |id: u64| self.items().iter().any(|i| i.id == id);
+        for v in s.trazos.values_mut() {
+            for t in v.iter_mut() {
+                let n = t.pts.len() as f32;
+                if t.visto < n {
+                    t.visto = (t.visto + ((n - t.visto) * k).max(90.0 * dt)).min(n);
+                    ctx.request_repaint();
+                }
+            }
+            // El trazo deja paso al objeto cuando se ha visto entero y el objeto ya está.
+            v.retain(|t| t.visto < t.pts.len() as f32 || t.fin.is_none_or(|(c, i)| i.is_some_and(|i| !hay(i)) && ahora - c < 2.0));
+            if v.iter().any(|t| t.fin.is_some()) {
                 ctx.request_repaint();
             }
         }
@@ -403,6 +495,9 @@ impl Pizarra {
             s.pesa(A::Uno(q), &Msg::Doc { clave: clave.clone(), datos: datos.clone() });
         }
         s.di_gente();
+        for h in s.hacen.values().chain(&s.hago) {
+            s.manda(A::Uno(q), &Msg::Hace(h.clone()));
+        }
         s.dicho = 0.0;
     }
     /// Vuelve a contarle a alguien la pizarra tal y como es.
@@ -414,7 +509,9 @@ impl Pizarra {
             let mut v = vec![Op::Solo { capa: c.id, ids: ids.clone() }];
             v.extend(c.items.chunks(500).map(|v| Op::Pon { capa: c.id, items: v.iter().filter_map(|i| valor(i)).collect() }));
             v.push(Op::Orden { capa: c.id, ids });
-            v.into_iter().for_each(|o| s.manda(A::Uno(q), &Msg::Cambios { n: 0, v: vec![o] }));
+            for o in v {
+                s.manda(A::Uno(q), &Msg::Cambios { n: 0, v: vec![o] });
+            }
         }
     }
     /// Enlaces para ver y para editar.
@@ -482,6 +579,8 @@ impl Pizarra {
                 let podia = self.solo_mira_en(s);
                 s.gente = v.into_iter().take(200).map(|p| Persona { nombre: recorta(&p.nombre), ..p }).collect();
                 s.punteros.retain(|k, _| s.gente.iter().any(|p| p.id == *k));
+                s.hacen.retain(|k, _| s.gente.iter().any(|p| p.id == *k && p.edita));
+                s.trazos.retain(|k, _| s.gente.iter().any(|p| p.id == *k && p.edita));
                 if podia != self.solo_mira_en(s) {
                     if !podia {
                         s.pendientes.clear();
@@ -508,24 +607,38 @@ impl Pizarra {
                     (e.0, e.2) = (p, ahora);
                 }
             }
-            Msg::Trazo { quien: q, capa, tinta, color, grosor, desde, pts, fin } if puede => {
+            Msg::Hace(mut h) if puede && h.sano() => {
+                if anfitrion {
+                    h.quien = quien;
+                    s.manda(A::Menos(quien), &Msg::Hace(h.clone()));
+                }
+                if h.quien != s.yo {
+                    s.hacen.insert(h.quien, h);
+                }
+            }
+            Msg::Trazo { quien: q, capa, tinta, color, grosor, desde, pts, fin, item } if puede => {
                 let q = if anfitrion { quien } else { q };
                 if q == s.yo {
                     return;
                 }
-                if fin {
-                    s.trazos.remove(&q);
-                } else {
-                    let t = s.trazos.entry(q).or_insert_with(|| Trazo { capa, tinta, color, grosor: grosor.clamp(0.1, 200.0), pts: vec![] });
-                    if desde == 0 {
-                        *t = Trazo { capa, tinta, color, grosor: grosor.clamp(0.1, 200.0), pts: vec![] };
+                let v = s.trazos.entry(q).or_default();
+                if desde == 0 && !pts.is_empty() {
+                    // El mismo trazo desde el principio o, si el último ya se acabó, otro.
+                    let visto = v.pop_if(|t| t.fin.is_none()).map_or(0.0, |t| t.visto).min(pts.len() as f32);
+                    if v.len() < 200 {
+                        v.push(Trazo { capa, tinta, color, grosor: grosor.clamp(0.1, 200.0), pts: vec![], visto, fin: None });
                     }
+                }
+                if let Some(t) = v.last_mut().filter(|t| t.fin.is_none()) {
                     if desde == t.pts.len() && t.pts.len() + pts.len() < 50_000 {
                         t.pts.extend(pts.iter().filter(|p| p.iter().all(|x| x.is_finite() && x.abs() < 1e7)).map(|p| pos2(p[0], p[1])));
                     }
+                    if fin {
+                        t.fin = Some((ahora, item));
+                    }
                 }
                 if anfitrion {
-                    s.manda(A::Menos(q), &Msg::Trazo { quien: q, capa, tinta, color, grosor, desde, pts, fin });
+                    s.manda(A::Menos(q), &Msg::Trazo { quien: q, capa, tinta, color, grosor, desde, pts, fin, item });
                 }
             }
             _ => {}
@@ -614,6 +727,12 @@ impl Pizarra {
         if solo {
             return self.cuenta_puntero(ctx, s);
         }
+        self.cuenta_trazo(s);
+        self.cuenta_hago(ctx, s);
+        self.cuenta_puntero(ctx, s);
+        if ctx.input(|i| i.time) < s.espera {
+            return;
+        }
         let v = cambios(&s.sombra, &self.nombre, &self.capas, &self.fuentes);
         if !v.is_empty() {
             s.n += 1;
@@ -634,38 +753,87 @@ impl Pizarra {
                 }
             }
             s.sombra = self.sombra();
-            s.manda(A::Todos, &Msg::Cambios { n: s.n, v });
+            let largo = s.manda(A::Todos, &Msg::Cambios { n: s.n, v });
+            s.espera = ctx.input(|i| i.time) + (largo as f64 / 200_000.0).min(0.4);
         }
         let nuevos: Vec<_> = self.docs.iter().filter(|(k, d)| s.docs.get(*k).is_none_or(|x| !Arc::ptr_eq(x, d) && x != *d)).map(|(k, d)| (k.clone(), d.clone())).collect();
         for (clave, datos) in nuevos {
             s.docs.insert(clave.clone(), datos.clone());
             s.pesa(A::Todos, &Msg::Doc { clave, datos });
         }
-        self.cuenta_trazo(s);
-        self.cuenta_puntero(ctx, s);
     }
     fn cuenta_trazo(&mut self, s: &mut Compartida) {
         let (tinta, color, grosor) = self.tinta_actual();
         let (quien, capa) = (s.yo, self.capa().id);
+        let manda = |s: &Compartida, v: &[Pos2], desde: usize, fin: bool, item: Option<u64>| {
+            let pts = v[desde..].iter().map(|p| [(p.x * 100.0).round() / 100.0, (p.y * 100.0).round() / 100.0]).collect();
+            s.manda(A::Todos, &Msg::Trazo { quien, capa, tinta, color, grosor, desde, pts, fin, item });
+        };
+        let desde = |s: &Compartida, v: &[Pos2]| {
+            let (n, q) = s.trazado;
+            // Una recta cambia de final sin crecer, y entonces se manda otra vez.
+            if n < 3 || v.get(n - 1) != Some(&q) { 0 } else { n }
+        };
+        // Los que se han acabado desde la última vez, aunque fueran más rápidos que un envío.
+        for (v, item) in std::mem::take(&mut self.acabados) {
+            manda(s, &v, desde(s, &v), true, item);
+            s.trazado = (0, Pos2::ZERO);
+        }
         let v = match &self.gesto {
             Gesto::Traza(v) if matches!(self.modo, crate::pizarra::Modo::Lapiz(_)) => Some(v),
             Gesto::TrazaRecta { pts, .. } => Some(pts),
             _ => None,
         };
-        let m = match v {
-            // Los primeros puntos aún pueden cambiar: se empieza de nuevo si ha menguado.
-            Some(v) if v.len() != s.trazado => {
-                let desde = if v.len() < s.trazado || s.trazado < 2 { 0 } else { s.trazado };
-                s.trazado = v.len();
-                Msg::Trazo { quien, capa, tinta, color, grosor, desde, pts: v[desde..].iter().map(|p| [p.x, p.y]).collect(), fin: false }
+        match v.and_then(|v| Some((v, *v.last()?))) {
+            Some((v, q)) if (v.len(), q) != s.trazado => {
+                manda(s, v, desde(s, v), false, None);
+                s.trazado = (v.len(), q);
             }
-            None if s.trazado > 0 => {
-                s.trazado = 0;
-                Msg::Trazo { quien, capa, tinta, color, grosor, desde: 0, pts: vec![], fin: true }
+            None if s.trazado.0 > 0 => {
+                // Abandonado: no queda nada de él.
+                manda(s, &[], 0, true, None);
+                s.trazado = (0, Pos2::ZERO);
             }
-            _ => return,
+            _ => {}
+        }
+    }
+    /// Lo que se está eligiendo, abriendo o escribiendo.
+    fn cuenta_hago(&mut self, ctx: &egui::Context, s: &mut Compartida) {
+        use crate::pizarra::{Edicion, Modo};
+        let red = |x: f32| (x * 10.0).round() / 10.0;
+        let area = |a: Pos2, b: Pos2| {
+            let r = Rect::from_two_pos(a, b);
+            [r.min.x, r.min.y, r.width(), r.height()].map(red)
         };
-        s.manda(A::Todos, &m);
+        let linea = |v: &[Pos2]| Que::Linea(v.iter().take(5000).map(|q| [red(q.x), red(q.y)]).collect());
+        let subraya = if let Gesto::Subraya { id, de, a } = &self.gesto { Some((*id, *de, *a)) } else { None };
+        let franjas = subraya.filter(|_| self.movido).map(|(id, de, a)| self.renglones_de(ctx, id, de, a));
+        let que = match &self.gesto {
+            Gesto::Marco(a) => Que::Area { r: area(*a, self.ultimo), forma: None },
+            Gesto::Crea(a) => Que::Area { r: area(*a, self.ultimo), forma: if let Modo::Forma(f) = self.modo { Some(f) } else { None } },
+            Gesto::Lazo(v) => linea(v),
+            Gesto::Une(a) => linea(&self.trazado(a, &modelo::Extremo { id: None, lado: 0, p: [self.ultimo.x, self.ultimo.y] }, self.tipo_conector, &[])),
+            Gesto::Cable { de } => self.item(*de).map_or(Que::Nada, |i| linea(&[i.rect().right_center(), self.ultimo])),
+            Gesto::Subraya { .. } => Que::Franjas(franjas.iter().flatten().take(2000).map(|r| area(r.min, r.max)).collect()),
+            Gesto::Compas(_) => self.compas.as_ref().and_then(|c| c.arco.map(|(d, g)| linea(&c.puntos(d, g, self.capa().zoom)))).unwrap_or_default(),
+            _ => match &self.edicion {
+                Some(Edicion::Mate { id, ed, .. }) => Que::Escribe { id: *id, tex: ed.va() },
+                _ => Que::Nada,
+            },
+        };
+        let h = Hace { quien: s.yo, capa: self.capa().id, sel: self.sel.iter().take(1000).copied().collect(), que };
+        if s.hago.as_ref() != Some(&h) {
+            s.manda(A::Todos, &Msg::Hace(h.clone()));
+            s.hago = Some(h);
+        }
+    }
+    /// Objetos que otro está terminando de dibujar o de escribir: se ve lo que hace él y no el objeto.
+    pub fn tapados(&self) -> std::collections::HashSet<u64> {
+        let Some(s) = &self.sesion else { return Default::default() };
+        let mio = self.edita_a();
+        let trazos = s.trazos.values().flatten().filter_map(|t| t.fin?.1);
+        let escritos = s.hacen.values().filter_map(|h| if let Que::Escribe { id, .. } = &h.que { Some(*id) } else { None });
+        trazos.chain(escritos.filter(|i| self.item(*i).is_some_and(|i| matches!(i.cosa, Cosa::Mate(_))))).filter(|i| Some(*i) != mio).collect()
     }
     fn cuenta_puntero(&mut self, ctx: &egui::Context, s: &mut Compartida) {
         let cam = self.cam();
@@ -692,7 +860,7 @@ impl Pizarra {
             return;
         }
         // Quien comparte junta los de todos: así cada uno recibe un mensaje y no uno por persona.
-        let mut v: Vec<Puntero> = s.punteros.values().filter(|p| p.2 > s.ultimo - 3.0 * PASO).map(|p| p.0.clone()).collect();
+        let mut v: Vec<Puntero> = s.punteros.values().filter(|p| p.2 > s.ultimo - 0.12).map(|p| p.0.clone()).collect();
         if movido {
             v.push(yo);
         }
@@ -747,8 +915,28 @@ impl Pizarra {
         let Some(s) = &self.sesion else { return };
         let (cam, capa) = (self.cam(), self.capa().id);
         let base = self.fondo(t.lienzo);
-        for x in s.trazos.values().filter(|x| x.capa == capa) {
-            Self::pinta_trazo(p, &cam, &x.pts, (x.tinta, x.color, x.grosor), base);
+        for x in s.trazos.values().flatten().filter(|x| x.capa == capa) {
+            let n = (x.visto as usize).min(x.pts.len());
+            let mut v = x.pts[..n].to_vec();
+            // La punta avanza también entre un punto y el siguiente.
+            if let (Some(a), Some(b)) = (v.last().copied(), x.pts.get(n)) {
+                v.push(a + (*b - a) * x.visto.fract());
+            }
+            Self::pinta_trazo(p, &cam, &v, (x.tinta, x.color, x.grosor), base);
+        }
+        for h in s.hacen.values().filter(|h| h.capa == capa) {
+            if let Some(quien) = s.gente.iter().find(|g| g.id == h.quien) {
+                self.pinta_hace(p, &cam, h, &quien.nombre, base, t);
+            }
+        }
+        for (k, v) in &s.rastros {
+            if s.punteros.get(k).is_none_or(|x| x.0.capa != capa) {
+                continue;
+            }
+            for w in v.windows(2).filter(|w| w[1].1 - w[0].1 < 0.2) {
+                let f = (1.0 - (p.ctx().input(|i| i.time) - w[1].1) as f32 / RASTRO as f32).clamp(0.0, 1.0);
+                p.line_segment([cam.a(w[0].0), cam.a(w[1].0)], Stroke::new(5.0 * f, tono(*k).gamma_multiply(f)));
+            }
         }
         for (k, (x, q, _)) in &s.punteros {
             let Some(quien) = s.gente.iter().find(|g| g.id == *k) else { continue };
@@ -774,6 +962,53 @@ impl Pizarra {
             p.galley(r.min + vec2(6.0, 2.5), g, Color32::WHITE);
         }
     }
+    fn pinta_hace(&self, p: &egui::Painter, cam: &crate::lienzo::Cam, h: &Hace, nombre: &str, fondo: Color32, t: &Tokens) {
+        let c = tono(h.quien);
+        let raya = Stroke::new(1.6, c);
+        let de = |r: &[f32; 4]| cam.r(Rect::from_min_size(pos2(r[0], r[1]), vec2(r[2], r[3])));
+        let rotulo = |r: Rect| {
+            let g = p.layout_no_wrap(nombre.chars().take(24).collect(), theme::medium(10.5), Color32::WHITE);
+            let q = Rect::from_min_size(r.left_top() - vec2(0.8, g.size().y + 5.0), g.size() + vec2(10.0, 4.0));
+            p.rect_filled(q, 3.0, c);
+            p.galley(q.min + vec2(5.0, 2.0), g, Color32::WHITE);
+        };
+        let suyos: Vec<Rect> = self.items().iter().filter(|i| h.sel.contains(&i.id)).map(|i| cam.r(self.marco(i)).expand(4.0)).collect();
+        for r in &suyos {
+            p.rect_stroke(*r, 3.0, raya, egui::StrokeKind::Middle);
+        }
+        if let Some(r) = suyos.iter().copied().reduce(Rect::union) {
+            if suyos.len() > 1 {
+                p.rect_stroke(r.expand(4.0), 3.0, Stroke::new(1.0, c.gamma_multiply(0.7)), egui::StrokeKind::Middle);
+            }
+            rotulo(if suyos.len() > 1 { r.expand(4.0) } else { r });
+        }
+        match &h.que {
+            Que::Nada => {}
+            Que::Area { r, forma: Some(f) } => crate::iconos::forma(p, *f, de(r), None, raya),
+            Que::Area { r, forma: None } => {
+                p.rect(de(r), 2.0, c.gamma_multiply(0.1), raya, egui::StrokeKind::Middle);
+            }
+            Que::Linea(v) => {
+                p.add(egui::Shape::line(v.iter().map(|q| cam.a(pos2(q[0], q[1]))).collect(), raya));
+            }
+            Que::Franjas(v) => v.iter().for_each(|r| {
+                p.rect_filled(de(r), 2.5 * cam.zoom, c.gamma_multiply(0.35));
+            }),
+            Que::Escribe { id, tex } => {
+                let Some(i) = self.item(*id) else { return };
+                let Cosa::Mate(f) = &i.cosa else { return };
+                let z = f.cuerpo * cam.zoom;
+                let vacia = tex.trim().is_empty();
+                let texto = modelo::sobre(f.color, fondo);
+                let b = if vacia { crate::formula::linea(p.ctx(), &format!("\\text{{{}}}", crate::formula::pista()), z * 0.85, texto.gamma_multiply(0.6)) } else { crate::formula::a_medias(p.ctx(), tex, z, texto) };
+                let o = cam.a(i.rect().min);
+                let r = Rect::from_min_size(o, vec2(b.w.max(z), b.asc + b.desc)).expand(6.0);
+                p.rect(r, 3.0, t.menu.gamma_multiply(0.6), raya, egui::StrokeKind::Middle);
+                crate::mates::visor::pinta(p, &b, o + vec2(0.0, b.asc), 1.0);
+                rotulo(r);
+            }
+        }
+    }
     /// Botón de la barra y su panel.
     pub fn boton_sesion(&mut self, ui: &mut Ui, t: &Tokens) {
         let n = self.sesion.as_ref().filter(|s| s.fase == Fase::Dentro).map(|s| s.gente.len());
@@ -797,7 +1032,7 @@ impl Pizarra {
             });
             let fuera = ui.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten()).is_some_and(|q| !area.response.rect.contains(q) && !r.contains(q));
             if (fuera && !egui::Popup::is_any_open(ui.ctx())) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.ventana_sesion.abierta = false;
+                (self.ventana_sesion.abierta, self.ventana_sesion.invitado) = (false, false);
             }
         }
     }
@@ -811,6 +1046,19 @@ impl Pizarra {
         };
         let ancho = ui.available_width();
         let Some(mut s) = self.sesion.take() else {
+            if self.ventana_sesion.invitado && sesion::es_enlace(&self.ventana_sesion.enlace) {
+                titulo(ui, l("Te han invitado a una pizarra", "You're invited to a whiteboard"));
+                dim(ui, l("¿Cómo te llamas? Quien la comparte lo verá antes de dejarte entrar.", "What's your name? The host will see it before letting you in."));
+                let c = kit::campo(ui, "persona", &mut self.ajustes.persona, l("Tu nombre", "Your name"), false, 0.0);
+                let intro = c.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let hay = !self.ajustes.persona.trim().is_empty();
+                if (ui.add_enabled_ui(hay, |ui| kit::texto(ui, l("Entrar en la pizarra", "Join the whiteboard"), true, ancho)).inner.clicked() || intro) && hay {
+                    self.ventana_sesion.invitado = false;
+                    let e = std::mem::take(&mut self.ventana_sesion.enlace);
+                    self.entra(&ctx, &e);
+                }
+                return;
+            }
             titulo(ui, l("Compartir en vivo", "Share live"));
             if let Some(m) = self.ventana_sesion.fin {
                 ui.label(egui::RichText::new(porque(m)).font(theme::medium(12.5)).color(t.text));
@@ -899,7 +1147,7 @@ impl Pizarra {
                     Some((q, k)) => {
                         s.s.edita(q, k == 1);
                         s.gente.iter_mut().filter(|p| p.id == q).for_each(|p| p.edita = k == 1);
-                        s.trazos.remove(&q);
+                        s.olvida(q);
                         s.di_gente();
                         if k != 1 {
                             self.repite(&s, q);
@@ -919,8 +1167,13 @@ impl Pizarra {
     pub fn avisos_sesion(&mut self, ctx: &egui::Context, t: &Tokens) {
         #[cfg(target_arch = "wasm32")]
         if let Some(e) = crate::sistema::enlace() {
-            self.ventana_sesion.enlace = e;
-            self.ventana_sesion.abierta = true;
+            if self.sesion.is_none() && sesion::es_enlace(&e) && !self.ajustes.persona.trim().is_empty() {
+                // Ya se sabe quién es: directo a la pizarra.
+                self.ventana_sesion.abierta = true;
+                self.entra(ctx, &e);
+            } else {
+                self.ventana_sesion.invita(e);
+            }
         }
         if let Some(mut s) = self.sesion.take() {
             let mut r = None;
@@ -1020,10 +1273,18 @@ fn porque(m: Motivo) -> &'static str {
     }
 }
 impl Compartida {
-    fn manda(&self, a: A, m: &Msg) {
-        if let Ok(b) = serde_json::to_vec(m) {
+    /// Deja de enseñar lo que alguien tenía entre manos.
+    fn olvida(&mut self, q: u32) {
+        self.trazos.remove(&q);
+        self.hacen.remove(&q);
+        self.rastros.remove(&q);
+    }
+    /// Devuelve lo que ocupa.
+    fn manda(&self, a: A, m: &Msg) -> usize {
+        serde_json::to_vec(m).map_or(0, |b| {
             self.s.manda(a, &b);
-        }
+            b.len()
+        })
     }
     fn pesa(&self, a: A, m: &Msg) {
         if let Ok(b) = serde_json::to_vec(m) {

@@ -101,11 +101,28 @@ pub(crate) struct Nodo {
     pub elegida: usize,
     pub color: Option<Rgb3>,
     pub pasos: bool,
+    /// Aumento de la caja entera, con todo lo que lleva dentro.
+    pub escala: f32,
     pub fig: Option<Fig>,
+}
+impl Dibujo {
+    /// La caja con el aumento que se le ha dado.
+    pub fn aumentada(mut self, k: f32) -> Dibujo {
+        if k == 1.0 {
+            return self;
+        }
+        let r = |r: &mut Rect| *r = Rect::from_min_max((r.min.to_vec2() * k).to_pos2(), (r.max.to_vec2() * k).to_pos2());
+        self.tam *= k;
+        self.puertos.iter_mut().for_each(|p| p.1 *= k);
+        self.partes.iter_mut().for_each(|p| p.1 *= k);
+        self.salida.iter_mut().chain(&mut self.raya).for_each(|y| *y *= k);
+        self.pista.iter_mut().chain(&mut self.fig).chain(&mut self.resultado).chain(&mut self.opciones).for_each(r);
+        self
+    }
 }
 impl Default for Nodo {
     fn default() -> Self {
-        Nodo { clase: Clase::Formula, nombre: String::new(), tex: String::new(), unidad: String::new(), forma: None, entradas: vec![], min: 0.0, max: 10.0, paso: 0.1, valor: 5.0, opciones: vec![], elegida: 0, color: None, pasos: false, fig: None }
+        Nodo { clase: Clase::Formula, nombre: String::new(), tex: String::new(), unidad: String::new(), forma: None, entradas: vec![], min: 0.0, max: 10.0, paso: 0.1, valor: 5.0, opciones: vec![], elegida: 0, color: None, pasos: false, escala: 1.0, fig: None }
     }
 }
 /// «σ = N/A» → nombre y expresión. Las funciones, «f(x) = …», se dejan enteras.
@@ -147,6 +164,7 @@ impl Nodo {
                 *x = 0.0;
             }
         }
+        self.escala = if self.escala.is_finite() { self.escala.clamp(0.2, 20.0) } else { 1.0 };
         self.opciones.truncate(200);
         self.entradas.truncate(200);
     }
@@ -414,7 +432,8 @@ pub(crate) fn cuerpo(_: &Nodo, t: &Tokens) -> Color32 {
     t.menu
 }
 /// Pinta la caja en `r`, ya en pantalla, con aumento `z`.
-pub(crate) fn pinta(p: &Painter, r: Rect, d: &Dibujo, n: &Nodo, res: Option<&Res>, z: f32, t: &Tokens, editando: bool) {
+pub(crate) fn pinta(p: &Painter, r: Rect, d: &Dibujo, n: &Nodo, res: Option<&Res>, lienzo: f32, t: &Tokens, editando: bool) {
+    let z = lienzo * n.escala;
     let borde = match res.and_then(|r| r.cumple) {
         Some(true) => verde(t),
         Some(false) => rojo(t),
@@ -433,9 +452,9 @@ pub(crate) fn pinta(p: &Painter, r: Rect, d: &Dibujo, n: &Nodo, res: Option<&Res
         p.text(cab.left_center() + vec2(25.0, 0.0) * z, Align2::LEFT_CENTER, n.clase.nombre(), theme::regular(11.0 * z), ct);
     }
     p.rect_stroke(r, 7.0 * z, Stroke::new((1.0 * z).clamp(0.8, 2.0), borde), StrokeKind::Inside);
-    let q = |v: Vec2| r.min + v * z;
+    let q = |v: Vec2| r.min + v * lienzo;
     if let Some(y) = d.raya {
-        p.line_segment([q(vec2(1.0, y)), pos2(r.max.x - z, r.min.y + y * z)], Stroke::new(1.0, t.border));
+        p.line_segment([q(vec2(1.0, y)), pos2(r.max.x - z, r.min.y + y * lienzo)], Stroke::new(1.0, t.border));
     }
     if !editando {
         for (b, o) in &d.partes {
@@ -464,10 +483,10 @@ pub(crate) fn pinta(p: &Painter, r: Rect, d: &Dibujo, n: &Nodo, res: Option<&Res
         p.text(r.left_bottom() + vec2(2.0, 4.0) * z, Align2::LEFT_TOP, e, theme::regular((11.0 * z).max(6.0)), rojo(t));
     }
     for (_, y, e) in &d.puertos {
-        patilla(p, entrada(r, y * z), z, *e == 2, if *e == 0 { t.orange } else { t.text_dim }, t);
+        patilla(p, entrada(r, y * lienzo), z, *e == 2, if *e == 0 { t.orange } else { t.text_dim }, t);
     }
     if let Some(y) = d.salida {
-        patilla(p, salida(r, y * z), z, true, t.text_dim, t);
+        patilla(p, salida(r, y * lienzo), z, true, t.text_dim, t);
     }
 }
 fn patilla(p: &Painter, c: Pos2, z: f32, llena: bool, col: Color32, t: &Tokens) {

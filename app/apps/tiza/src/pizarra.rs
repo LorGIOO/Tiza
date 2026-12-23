@@ -35,7 +35,7 @@ pub(crate) enum Modo {
 /// Qué se está escribiendo.
 pub(crate) enum Edicion {
     /// Una fórmula suelta o la de una caja de cálculo.
-    Mate { id: u64, ed: Escribe, nueva: bool },
+    Mate { id: u64, ed: Escribe },
     Texto {
         id: u64,
         foco: bool,
@@ -154,6 +154,14 @@ pub(crate) struct Pizarra {
     /// Alto de la pizarra en el fotograma anterior: mengua al salir el teclado del móvil.
     pub alto_antes: f32,
     pub ventana_sesion: crate::compartida::Ventana,
+    /// Lo que ocupa en pantalla el campo de fórmula o de texto abierto.
+    pub campo: Option<egui::Rect>,
+    /// Dónde se ha pulsado para entrar a escribir, en pantalla: ahí va el cursor.
+    pub apunta: Option<Pos2>,
+    /// Lo pulsado ya era lo único elegido.
+    pub repetido: bool,
+    /// Trazos terminados que los demás aún no han visto enteros, y el objeto en que han quedado.
+    pub acabados: Vec<(Vec<Pos2>, Option<u64>)>,
     pub nombre: String,
     pub ruta: Option<PathBuf>,
     pub sucio: bool,
@@ -262,6 +270,10 @@ impl Default for Pizarra {
             estudio: None,
             sesion: None,
             ventana_sesion: Default::default(),
+            campo: None,
+            apunta: None,
+            repetido: false,
+            acabados: vec![],
             panel_estrecho: false,
             alto_antes: 0.0,
             fuentes: BTreeMap::new(),
@@ -460,7 +472,7 @@ impl Pizarra {
     /// Rectángulo que ocupa un objeto.
     pub fn marco(&self, i: &Item) -> Rect {
         match &i.cosa {
-            Cosa::Conector { a, b, .. } => Rect::from_two_pos(self.punto(a), self.punto(b)),
+            Cosa::Conector { a, b, tipo, pasos, .. } => self.trazado(a, b, *tipo, pasos).into_iter().fold(egui::Rect::NOTHING, |r, q| r.union(Rect::from_min_max(q, q))),
             _ => i.rect(),
         }
     }
@@ -683,28 +695,13 @@ impl Pizarra {
 
     // ------------------------------------------------------------ edición
     pub fn cierra_edicion(&mut self) {
-        match self.edicion.take() {
-            Some(Edicion::Mate { id, mut ed, nueva }) => {
-                let t = ed.termina();
-                let caja = self.item(id).is_some_and(|i| matches!(i.cosa, Cosa::Nodo(_)));
-                if t.trim().is_empty() && !caja {
-                    if nueva {
-                        self.capa_mut().items.retain(|i| i.id != id);
-                    } else {
-                        self.borra(&[id]);
-                    }
-                } else {
-                    self.pon_tex(id, t);
-                    self.empuja = Some(id);
-                }
-            }
-            Some(Edicion::Texto { id, .. }) => {
-                if self.item(id).is_some_and(|i| matches!(&i.cosa, Cosa::Texto { texto, .. } if texto.texto.trim().is_empty())) {
-                    self.capa_mut().items.retain(|i| i.id != id);
-                    self.sel.retain(|s| *s != id);
-                }
-            }
-            None => {}
+        self.campo = None;
+        self.apunta = None;
+        // Lo que queda vacío se queda en su sitio: quitarlo es cosa de quien lo puso.
+        if let Some(Edicion::Mate { id, mut ed }) = self.edicion.take() {
+            let t = ed.termina();
+            self.pon_tex(id, t);
+            self.empuja = Some(id);
         }
     }
     pub fn pon_tex(&mut self, id: u64, t: String) {
@@ -744,7 +741,7 @@ impl Pizarra {
     pub fn nueva_mate(&mut self, p: Pos2, tex: &str) -> u64 {
         self.cierra_edicion();
         let id = self.agrega(Rect::from_min_size(p - vec2(0.0, CUERPO * 0.8), vec2(20.0, CUERPO * 1.3)), Cosa::Mate(Formula { tex: tex.into(), ..Formula::default() }));
-        self.edicion = Some(Edicion::Mate { id, ed: Escribe::de(tex, self.ajustes.visual && !crate::sistema::tactil()), nueva: true });
+        self.edicion = Some(Edicion::Mate { id, ed: Escribe::de(tex, self.ajustes.visual && !crate::sistema::tactil()) });
         self.sel.clear();
         self.cruz = None;
         id
@@ -773,13 +770,13 @@ impl Pizarra {
                 let ed = Escribe::de(tex, self.ajustes.visual && !crate::sistema::tactil());
                 self.recuerda();
                 self.sel.clear();
-                self.edicion = Some(Edicion::Mate { id, ed, nueva: false });
+                self.edicion = Some(Edicion::Mate { id, ed });
             }
             Cosa::Nodo(n) if n.clase.escribe() => {
                 let ed = Escribe::de(&n.tex, self.ajustes.visual && !crate::sistema::tactil());
                 self.recuerda();
                 self.sel = vec![id];
-                self.edicion = Some(Edicion::Mate { id, ed, nueva: false });
+                self.edicion = Some(Edicion::Mate { id, ed });
             }
             Cosa::Nota { .. } | Cosa::Texto { .. } | Cosa::Forma { .. } => {
                 self.recuerda();
@@ -1127,6 +1124,11 @@ impl Pizarra {
         if s.trim().is_empty() {
             return;
         }
+        // El enlace de una pizarra compartida es para entrar en ella.
+        if s.starts_with(crate::compartida::WEB) && sesion::es_enlace(&s) && self.sesion.is_none() {
+            self.ventana_sesion.invita(s);
+            return;
+        }
         let p = self.cruz.unwrap_or_else(|| self.cam().de(self.libre.center()));
         let mate = |t: String| Cosa::Mate(Formula { tex: t, ..Formula::default() });
         self.sel = if s.contains('\t') {
@@ -1208,8 +1210,8 @@ impl Pizarra {
                     }
                     let c = crate::modelo::sobre(f.color, fondo);
                     let res = f.color_res.map_or(c, |k| crate::modelo::sobre(k, fondo));
-                    let mut b = formula::completa(ctx, if s.is_some() { formula::pregunta(&tex) } else { &tex }, s, f.pasos, f.cuerpo, c, res);
                     let suave = c.gamma_multiply(0.65);
+                    let mut b = if f.vacia() { formula::linea(ctx, &format!("\\text{{{}}}", formula::pista()), f.cuerpo * 0.85, suave) } else { formula::completa(ctx, if s.is_some() { formula::pregunta(&tex) } else { &tex }, s, f.pasos, f.cuerpo, c, res) };
                     let llano = |s: &str| format!("\\text{{{}}}", s.replace(['{', '}', '\\', '$'], ""));
                     if let Some(n) = numero {
                         let x = b.w + f.cuerpo * 1.8;
@@ -1229,14 +1231,14 @@ impl Pizarra {
                 Cosa::Texto { texto, ancho } => {
                     let cita = if matches!(&self.edicion, Some(Edicion::Texto { id, .. }) if *id == i.id) { None } else { self.citas_texto(texto) };
                     let texto = cita.as_ref().unwrap_or(texto);
-                    let j = crate::texto::compone(ctx, texto, if texto.texto.is_empty() { " " } else { &texto.texto }, 1.0, ancho.unwrap_or(f32::INFINITY), fondo);
+                    let j = crate::texto::compone(ctx, texto, if texto.texto.is_empty() { l("Escribe aquí", "Type here") } else { &texto.texto }, 1.0, ancho.unwrap_or(f32::INFINITY), fondo);
                     let g = ctx.fonts_mut(|f| f.layout_job(j));
                     let q = vec2(ancho.unwrap_or(g.size().x).max(g.size().x) + 6.0, g.size().y + 4.0);
                     nuevos.push((i.id, q, 0.0));
                 }
                 Cosa::Nodo(n) => {
                     let r = self.calc.nodos.get(&i.id);
-                    let d = nodos::compone(ctx, n, r, &t, v(i.tam));
+                    let d = nodos::compone(ctx, n, r, &t, v(i.tam) / n.escala).aumentada(n.escala);
                     nuevos.push((i.id, d.tam, 0.0));
                     self.cajas.insert(i.id, d);
                 }

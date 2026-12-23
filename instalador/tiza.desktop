@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tiza
+Comment=Pizarra infinita que calcula, dibuja y representa
+Comment[en]=Infinite whiteboard that calculates, draws and plots
+Exec=tiza %f
+Icon=tiza
+Terminal=false
+Categories=Office;Education;Math;
+MimeType=application/x-tiza;
+StartupWMClass=Tiza

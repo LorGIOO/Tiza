@@ -124,7 +124,7 @@ pub(crate) fn familia(ctx: &egui::Context, n: &str, b: bool, i: bool) -> (FontFa
 }
 /// Compone un texto a tamaño `z` (aumento) sobre un fondo, partido a `ancho`.
 pub(crate) fn compone(ctx: &egui::Context, r: &Rico, texto: &str, z: f32, ancho: f32, fondo: Color32) -> LayoutJob {
-    let mut j = LayoutJob { wrap: TextWrapping { max_width: ancho, ..Default::default() }, halign: [Align::LEFT, Align::Center, Align::RIGHT][usize::from(r.alinea.min(2))], ..Default::default() };
+    let mut j = LayoutJob { wrap: TextWrapping { max_width: ancho, ..Default::default() }, halign: r.halign(), justify: r.alinea == 3, ..Default::default() };
     let formato = |l: &Letra| {
         let (f, sesga) = familia(ctx, &l.tipo, l.negrita, l.cursiva);
         let c = sobre(l.color, l.resalte.map_or(fondo, rgb));

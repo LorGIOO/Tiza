@@ -353,8 +353,38 @@ pub(crate) struct Hecho {
     pub menu: Option<egui::Response>,
     /// Lo que se ha arrastrado el asa, en puntos de pantalla.
     pub mueve: Vec2,
+    /// Lo que ocupa el campo entero, con el asa y el menú.
+    pub marco: Rect,
+}
+/// El asa para mover un campo, pegada por fuera a su esquina. Devuelve lo arrastrado y lo que ocupa.
+pub(crate) fn asa(ui: &Ui, esquina: Pos2, k: f32, id: Id, t: &Tokens) -> (Vec2, Rect) {
+    let r = Rect::from_min_size(esquina - vec2(11.0, 0.0) * k, vec2(12.0, 18.0) * k);
+    let zona = r.expand2(vec2(3.0, 2.0));
+    let toma = ui.interact(zona, id.with("asa"), Sense::click_and_drag()).on_hover_and_drag_cursor(egui::CursorIcon::Grab);
+    ui.painter().rect(r, 0.0, if toma.hovered() || toma.dragged() { t.checked } else { t.panel }, Stroke::new(1.0, t.text_disabled), StrokeKind::Inside);
+    for n in 0..6 {
+        let q = r.center() + vec2(if n % 2 == 0 { -1.7 } else { 1.7 }, (n / 2) as f32 * 4.0 - 4.0) * k;
+        ui.painter().circle_filled(q, 0.95 * k, t.text_dim);
+    }
+    (toma.drag_delta(), zona)
+}
+/// Una fórmula a medio escribir, sin calcularla.
+pub(crate) fn a_medias(ctx: &egui::Context, tex: &str, z: f32, c: Color32) -> Composicion {
+    if es_bloque(tex) { bloque(ctx, tex, z, c) } else { visor::compone(ctx, &caja::lee(&arregla(tex)), z, c, true) }
+}
+/// Lo que se lee en una fórmula sin escribir.
+pub(crate) fn pista() -> &'static str {
+    l("Escribe aquí la ecuación.", "Type equation here.")
 }
 impl Escribe {
+    /// Lo escrito hasta ahora.
+    pub fn va(&self) -> String {
+        self.visual.as_ref().map_or_else(|| self.tex.clone(), Editor::tex)
+    }
+    /// Vuelve a pedir el teclado.
+    pub fn enfoca(&mut self) {
+        self.foco = true;
+    }
     pub fn de(tex: &str, visual: bool) -> Escribe {
         let mut e = Escribe { tex: tex.into(), visual: None, foco: true, cursor: Some(tex.chars().count()), elegida: 0, cierra_lista: false };
         if visual {
@@ -419,17 +449,17 @@ impl Escribe {
         let i = c.iter().rposition(|x| !x.is_ascii_alphabetic())?;
         (c[i] == '\\' && !(i > 0 && c[i - 1] == '\\')).then(|| (i, c[i + 1..].iter().collect()))
     }
-    /// El campo. `en` es la esquina de arriba a la izquierda, en pantalla.
-    pub fn muestra(&mut self, ui: &mut Ui, id: Id, en: Pos2, limite: Rect, previa: bool) -> Hecho {
+    /// El campo. `en` es la esquina de arriba a la izquierda, en pantalla, y `k` su aumento. Con `apunta`, el cursor va ahí.
+    pub fn muestra(&mut self, ui: &mut Ui, id: Id, en: Pos2, k: f32, previa: bool, apunta: Option<Pos2>) -> Hecho {
         let t = Tokens::get(ui.ctx());
         let ctx = ui.ctx().clone();
         let mut fin = Fin::Sigue;
-        let z = 14.5;
+        let z = 14.5 * k;
         let marco = ui.painter().add(egui::Shape::Noop);
-        let o = en + vec2(22.0, 9.0);
+        let o = en + vec2(22.0, 9.0) * k;
         // Campo vacío: el aviso va sombreado, como un control de contenido.
         let vacio = self.visual.as_ref().map_or_else(|| self.tex.is_empty(), Editor::vacio);
-        let hint = ui.painter().layout_no_wrap(l("Escribe aquí la ecuación.", "Type equation here.").into(), egui::FontId::new(17.0, visor::familia(Tipo::Mates)), t.text_dim);
+        let hint = ui.painter().layout_no_wrap(pista().into(), egui::FontId::new(17.0 * k, visor::familia(Tipo::Mates)), t.text_dim);
         let pista = |ui: &Ui, o: Pos2, g: &std::sync::Arc<egui::Galley>| {
             let q = Rect::from_min_size(o, g.size());
             ui.painter().rect_filled(q.expand2(vec2(1.0, 1.0)), 0.0, t.checked);
@@ -437,16 +467,16 @@ impl Escribe {
         };
         let mut zona;
         if let Some(ed) = &mut self.visual {
-            let mut b = ed.compone(&ctx, 21.0, t.text);
+            let mut b = ed.compone(&ctx, 21.0 * k, t.text);
             if vacio {
                 b.trazos.clear();
             }
-            let r = Rect::from_min_size(o, vec2(b.w.max(if vacio { hint.size().x } else { 20.0 }), b.asc + b.desc));
+            let r = Rect::from_min_size(o, vec2(b.w.max(if vacio { hint.size().x } else { 20.0 * k }), b.asc + b.desc));
             zona = r;
             if vacio {
                 pista(ui, r.min, &hint);
             }
-            let resp = ui.interact(r.expand(6.0), id, Sense::click_and_drag());
+            let resp = ui.interact(r.expand(6.0), id, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Text);
             if self.foco || resp.clicked() {
                 // Hasta que lo tiene de verdad: un campo recién creado puede perderlo.
                 self.foco = !resp.has_focus();
@@ -456,6 +486,8 @@ impl Escribe {
             let base = r.min + vec2(0.0, b.asc);
             if let Some(q) = resp.interact_pointer_pos().filter(|_| resp.clicked() || resp.dragged()) {
                 ed.apunta(&b, q - base, resp.dragged() && !resp.drag_started());
+            } else if let Some(q) = apunta {
+                ed.apunta(&b, q - base, false);
             }
             if resp.has_focus() {
                 for e in ui.input(|i| i.events.clone()) {
@@ -541,9 +573,9 @@ impl Escribe {
             if vacio {
                 pista(ui, o, &hint);
             }
-            let mut hijo = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(o, vec2((ancho + 24.0).max(230.0), 20.0))).id_salt(id));
-            let out = TextEdit::multiline(&mut self.tex).id(id).frame(egui::Frame::NONE).margin(0.0).desired_rows(1).desired_width((ancho + 24.0).max(230.0)).lock_focus(true).layouter(&mut pinta).show(&mut hijo);
-            zona = Rect::from_min_size(o, out.galley.size().max(if vacio { hint.size() } else { vec2(20.0, 18.0) }));
+            let mut hijo = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(o, vec2(ancho + 24.0 * k, 20.0 * k).max(vec2(230.0, 20.0) * k))).id_salt(id));
+            let out = TextEdit::multiline(&mut self.tex).id(id).frame(egui::Frame::NONE).margin(0.0).desired_rows(1).desired_width((ancho + 24.0 * k).max(230.0 * k)).lock_focus(true).layouter(&mut pinta).show(&mut hijo);
+            zona = Rect::from_min_size(o, out.galley.size().max(if vacio { hint.size() } else { vec2(20.0, 18.0) * k }));
             if self.tex != antes {
                 self.cierra_lista = false;
                 self.elegida = 0;
@@ -560,34 +592,24 @@ impl Escribe {
             }
             // Vista previa, discreta, mientras se escribe.
             if previa && !self.tex.trim().is_empty() {
-                let b = if es_bloque(&self.tex) { bloque(&ctx, &self.tex, 17.0, t.text_dim) } else { visor::compone(&ctx, &caja::lee(&arregla(&self.tex)), 17.0, t.text_dim, true) };
-                let y = zona.max.y + 13.0;
-                ui.painter().line_segment([pos2(zona.min.x - 6.0, y - 6.0), pos2(zona.min.x + b.w.max(zona.width()) + 6.0, y - 6.0)], Stroke::new(1.0, t.border));
+                let b = a_medias(&ctx, &self.tex, 17.0 * k, t.text_dim);
+                let y = zona.max.y + 13.0 * k;
+                ui.painter().line_segment([pos2(zona.min.x - 6.0 * k, y - 6.0 * k), pos2(zona.min.x + b.w.max(zona.width()) + 6.0 * k, y - 6.0 * k)], Stroke::new(1.0, t.border));
                 visor::pinta(ui.painter(), &b, pos2(zona.min.x, y + b.asc), 1.0);
                 zona.max = pos2(zona.max.x.max(zona.min.x + b.w), y + b.asc + b.desc);
             }
         }
         // Marco como el de los controles de contenido: el asa fuera, a la izquierda, y el menú en una tira a la derecha.
-        let r = Rect::from_min_max(en + vec2(17.0, 4.0), zona.max + vec2(20.0, 5.0));
+        let r = Rect::from_min_max(en + vec2(17.0, 4.0) * k, zona.max + vec2(20.0, 5.0) * k);
         let linea = Stroke::new(1.0, t.text_disabled);
         ui.painter().set(marco, egui::epaint::RectShape::new(r, 0.0, t.menu, linea, StrokeKind::Inside));
-        let asa = Rect::from_min_size(pos2(r.min.x - 11.0, r.min.y), vec2(12.0, 18.0));
-        let toma = ui.interact(asa.expand2(vec2(3.0, 2.0)), id.with("asa"), Sense::drag()).on_hover_and_drag_cursor(egui::CursorIcon::Grab);
-        if toma.drag_stopped() {
-            self.foco = true;
-        }
-        ui.painter().rect(asa, 0.0, if toma.hovered() || toma.dragged() { t.checked } else { t.panel }, linea, StrokeKind::Inside);
-        for k in 0..6 {
-            let q = asa.center() + vec2(if k % 2 == 0 { -1.7 } else { 1.7 }, (k / 2) as f32 * 4.0 - 4.0);
-            ui.painter().circle_filled(q, 0.95, t.text_dim);
-        }
-        let q = Rect::from_min_max(pos2(r.max.x - 14.0, r.min.y), r.max);
+        let (toma, asa) = asa(ui, r.left_top(), k, id, &t);
+        let q = Rect::from_min_max(pos2(r.max.x - 14.0 * k, r.min.y), r.max);
         let menu = ui.interact(q, id.with("menu"), Sense::click());
         ui.painter().rect(q, 0.0, if menu.hovered() { t.checked } else { t.panel }, linea, StrokeKind::Inside);
-        let c = pos2(q.center().x, q.max.y - 7.0);
-        ui.painter().add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, -2.0), c + vec2(3.5, -2.0), c + vec2(0.0, 2.0)], t.text_dim, Stroke::NONE));
-        let _ = limite;
-        Hecho { fin, mueve: toma.drag_delta(), menu: Some(menu.on_hover_text(l("Formato, unidades y pasos", "Format, units and steps"))) }
+        let c = pos2(q.center().x, q.max.y - 7.0 * k);
+        ui.painter().add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, -2.0) * k, c + vec2(3.5, -2.0) * k, c + vec2(0.0, 2.0) * k], t.text_dim, Stroke::NONE));
+        Hecho { fin, mueve: toma, marco: r.union(asa), menu: Some(menu.on_hover_text(l("Formato, unidades y pasos", "Format, units and steps"))) }
     }
     fn lista(&self, ui: &Ui, id: Id, c: Pos2, v: &[(usize, String, String, &'static str)], t: &Tokens) -> Option<usize> {
         let mut o = None;

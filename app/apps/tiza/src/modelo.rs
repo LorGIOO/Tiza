@@ -13,6 +13,8 @@ pub(crate) type Rgb3 = [u8; 3];
 pub(crate) type P2 = [f32; 2];
 /// Color automático: el que contrasta con el fondo de la pizarra.
 pub(crate) const AUTO: Rgb3 = [1, 2, 3];
+/// Puntos de paso que caben en un conector.
+pub(crate) const PASOS: usize = 200;
 /// Tamaño de letra de una fórmula nueva.
 pub(crate) const CUERPO: f32 = 20.0;
 /// Puntos de la pizarra por centímetro (96 por pulgada).
@@ -93,7 +95,7 @@ pub(crate) struct Rico {
     pub texto: String,
     /// (número de letras, formato). Lo que falte por cubrir lleva el último formato.
     pub tramos: Vec<(usize, Letra)>,
-    /// 0 izquierda, 1 centro, 2 derecha.
+    /// 0 izquierda, 1 centro, 2 derecha, 3 justificado.
     pub alinea: u8,
     pub interlinea: f32,
 }
@@ -118,7 +120,7 @@ impl From<RicoLeido> for Rico {
                 for t in &mut tramos {
                     t.1.cuerpo = if t.1.cuerpo.is_finite() { t.1.cuerpo.clamp(2.0, 800.0) } else { 20.0 };
                 }
-                Rico { texto, tramos, alinea: alinea.min(2), interlinea: if interlinea.is_finite() && interlinea >= 0.5 { interlinea.min(5.0) } else { 1.2 } }
+                Rico { texto, tramos, alinea: alinea.min(3), interlinea: if interlinea.is_finite() && interlinea >= 0.5 { interlinea.min(5.0) } else { 1.2 } }
             }
         }
     }
@@ -126,6 +128,13 @@ impl From<RicoLeido> for Rico {
 impl Rico {
     pub fn de(t: &str, l: Letra) -> Rico {
         Rico { texto: t.into(), tramos: vec![(t.chars().count(), l)], alinea: 0, interlinea: 1.2 }
+    }
+    /// Lado por el que se coloca el texto en su hueco: 0 izquierda, 0,5 centro, 1 derecha.
+    pub fn lado(&self) -> f32 {
+        [0.0, 0.5, 1.0, 0.0][usize::from(self.alinea.min(3))]
+    }
+    pub fn halign(&self) -> egui::Align {
+        [egui::Align::LEFT, egui::Align::Center, egui::Align::RIGHT, egui::Align::LEFT][usize::from(self.alinea.min(3))]
     }
     /// Formato de la letra `i`.
     pub fn letra(&self, i: usize) -> Letra {
@@ -291,6 +300,9 @@ pub(crate) struct Formula {
     pub resultado: Option<bool>,
 }
 impl Formula {
+    pub fn vacia(&self) -> bool {
+        self.tex.trim().is_empty()
+    }
     /// Una fórmula sin «=» al final sólo se escribe; con él, se calcula.
     pub fn resuelve(&self) -> bool {
         let t = self.tex.trim_end();
@@ -327,7 +339,7 @@ pub(crate) enum Cosa {
         ancho: Option<f32>,
     },
     Forma { forma: u8, texto: Rico, relleno: Option<Rgb3>, borde: Rgb3, grosor: f32 },
-    Conector { a: Extremo, b: Extremo, tipo: u8, puntas: [bool; 2], color: Rgb3, grosor: f32 },
+    Conector { a: Extremo, b: Extremo, tipo: u8, puntas: [bool; 2], color: Rgb3, grosor: f32, #[serde(default, skip_serializing_if = "Vec::is_empty")] pasos: Vec<[f32; 2]> },
     Mate(Formula),
     Imagen { datos: Arc<str> },
     /// Página `n` de un PDF guardado en el documento.
@@ -521,10 +533,11 @@ fn item(mut j: serde_json::Value, antes: bool) -> Option<Item> {
             }
         }
         Cosa::Pagina { marcas, .. } => marcas.retain(|m| m.0.iter().all(|x| x.is_finite()) && m.0[0] < m.0[2] && m.0[1] < m.0[3]),
-        Cosa::Conector { a, b, color, grosor: g, .. } => {
+        Cosa::Conector { a, b, color, grosor: g, pasos, .. } => {
             grosor(g);
             negro(color);
-            if !bien(&a.p) || !bien(&b.p) {
+            pasos.truncate(PASOS);
+            if !pasos.iter().all(bien) || !bien(&a.p) || !bien(&b.p) {
                 return None;
             }
         }
