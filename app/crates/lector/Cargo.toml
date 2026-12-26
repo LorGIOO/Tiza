@@ -1,0 +1,14 @@
+[package]
+name = "lector"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lee la fórmula de una imagen y la escribe en LaTeX, sin conexión"
+
+[lints]
+workspace = true
+
+[dependencies]
+image = { workspace = true }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"

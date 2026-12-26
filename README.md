@@ -20,6 +20,7 @@ Escribes una fórmula donde quieras, pulsas Intro y Tiza la compone. Si acaba en
 
 - **Fórmulas en LaTeX**, con unidades, matrices, ecuaciones, derivadas, integrales y pasos intermedios. Eliges la unidad del resultado, el formato, los decimales y cómo se separan los miles.
 - **Descripción, número y etiqueta** en cada fórmula, para citarla desde cualquier texto.
+- **Código de una imagen**: pegas la foto o la captura de una fórmula y sale su LaTeX, para copiarlo o seguir con ella en la pizarra.
 - **Bloques de programa** con `if`, `elif`, `else`, `for` y `while`, como en Python.
 - **Cajas de cálculo** unidas con cables, y **hojas de cálculo** dentro de la pizarra.
 - **Imágenes paramétricas**: un SVG o un HTML que toma sus medidas de las cajas y las fórmulas.
@@ -70,6 +71,14 @@ En el código, lo que va entre llaves se calcula:
 
 De un HTML se usa el SVG que lleve dentro. Si no tiene ninguno, se dibujan sus cajas con tamaño, borde, fondo y texto. No se ejecuta su JavaScript ni se cargan archivos o direcciones de fuera.
 
+## Sacar el código de una imagen
+
+![Una fórmula con letra de mano y el código LaTeX que se ha sacado de ella](docs/foto.png)
+
+En la barra, pulsa el recuadro con la x y pega, arrastra o elige una imagen. Tiza compone la fórmula que ha leído debajo de la imagen, para compararlas, y te deja corregir el código, copiarlo o poner la fórmula en la pizarra. Si hay varias fórmulas, rodea la que quieras. Con el botón derecho sobre una imagen o una página de PDF que ya esté en la pizarra se hace lo mismo.
+
+Acierta casi siempre con fórmulas impresas. Con las escritas a mano puede confundir letras parecidas, así que compáralas antes de usarlas. La imagen se lee en tu equipo y no se envía a ningún sitio. En la web, el lector se descarga la primera vez que lo usas (34 MB).
+
 ## Compartir una pizarra
 
 El botón de las dos personas, arriba a la derecha, da un enlace para editar y otro que sólo deja mirar. Quien lo abra entra desde el navegador, sin instalar nada, o lo pega en la pizarra de su app. Cada uno ve el puntero de los demás y los cambios al momento. Quien comparte acepta a cada persona, le cambia el permiso o la echa cuando quiera.
@@ -100,6 +109,7 @@ La web se hace con `bash web/compila.sh <carpeta>` y se publica sola con cada ca
 | `app/apps/tiza` | La aplicación |
 | `app/crates/plot`, `app/crates/calc` | Los gráficos y las hojas de cálculo |
 | `app/crates/datos`, `app/crates/sesion` | La lectura de datos y las pizarras compartidas |
+| `app/crates/lector`, `app/crates/lector-web` | El lector de fórmulas en imágenes |
 | `web`, `android` | La página y la app de Android |
 | `instalador` | El instalador de Windows y los paquetes de Linux |
 | `nucleo` | El motor de cálculo |

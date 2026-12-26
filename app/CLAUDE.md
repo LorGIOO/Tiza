@@ -10,6 +10,7 @@ Pizarra infinita para Windows, Linux, Android y la web (egui/eframe, Rust 1.95.0
 - `parametrica.rs`: SVG y HTML con medidas entre llaves; lee, calcula y compone. `taller.rs`: cómo se ven en la pizarra, su panel y su editor. `plantillas/`: los dibujos de partida. Lo que entra tiene topes (`TOPE`, `copias`, `foto`): no quitarlos.
 - `tiza.rs`, `instrumentos.rs`, `fondo.rs`, `texto.rs`, `pdf.rs`, `exporta.rs`: lo que dice su nombre.
 - `estudio.rs`: ventana grande de un gráfico. `fuentes.rs` y `crates/datos`: tablas de Excel, CSV, texto y SQLite. `fichas.rs`: descripción, número y etiqueta. `marcos.rs`: marcos y alinear. `importa.rs`: lo que entra de fuera. `atajos.rs`: teclas.
+- `foto.rs`: sacar el LaTeX de una imagen. Lee `crates/lector` (red en `modelo/`, limpieza del código en `limpia.rs`) en un hilo; en la web, `web/lector-hilo.js` con `crates/lector-web`, que se descarga aparte.
 - `compartida.rs`: pizarra compartida. La red está en `crates/sesion`: sólo por repetidor, sin puertos abiertos. Quien comparte ordena los cambios y comprueba los permisos.
 - `sistema.rs`: lo que cambia entre escritorio y navegador. `../web`: la página. `../android`: la misma página dentro de una app.
 - `../nucleo`: motor simbólico. Sus pruebas están en `src/pruebas.rs`.

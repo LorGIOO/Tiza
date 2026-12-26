@@ -31,11 +31,14 @@ if (base) {
   navigator.storage?.persist?.().catch(() => {});
 }
 
+// Hace que la pizarra se vuelva a dibujar: quieta, no mira si ha llegado algo.
+const despierta = () => window.dispatchEvent(new Event("pageshow"));
+
 // ---- Imágenes pegadas.
 let pegada = null;
 document.addEventListener("paste", (e) => {
   const f = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
-  if (f) f.arrayBuffer().then((b) => { pegada = new Uint8Array(b); window.dispatchEvent(new Event("resize")); });
+  if (f) f.arrayBuffer().then((b) => { pegada = new Uint8Array(b); despierta(); });
 }, true);
 
 // ---- Enlace a una pizarra compartida. Se quita de la barra de direcciones para que no quede en el historial.
@@ -44,7 +47,7 @@ const mira = () => {
   if (location.hash.length < 40) return;
   enlace = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
-  window.dispatchEvent(new Event("resize"));
+  despierta();
 };
 mira();
 window.addEventListener("hashchange", mira);
@@ -97,6 +100,20 @@ document.addEventListener("focusin", (e) => {
     if (movil) movil.teclado(); else navigator.virtualKeyboard?.show();
   }, 60);
 });
+// ---- Lector de fórmulas: se carga la primera vez que se usa.
+let hilo = null;
+const leidos = [];
+const lee = (n, ancho, alto, puntos) => {
+  const llega = (m) => { leidos.push(m); despierta(); };
+  if (!hilo) {
+    hilo = new Worker(new URL("lector-hilo.js", import.meta.url), { type: "module" });
+    hilo.onmessage = (e) => llega(e.data);
+    // Si no arranca, se empieza de cero la próxima vez.
+    hilo.onerror = () => { hilo = null; llega([lee.ultimo, "mal", 0, ""]); };
+  }
+  lee.ultimo = n;
+  hilo.postMessage({ n, ancho, alto, puntos }, [puntos.buffer]);
+};
 const en64 = (b) => {
   let s = "";
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
@@ -125,6 +142,8 @@ window.tiza = {
   tactil: () => matchMedia("(hover: none) and (pointer: coarse)").matches,
   enlace() { const e = enlace; enlace = null; return e; },
   pegada() { const p = pegada; pegada = null; return p; },
+  lee,
+  leido: () => leidos.shift() ?? null,
   lista(bien) {
     if (bien) espera.hidden = true;
     else di("Este navegador no puede mostrar la pizarra: necesita WebGL. Prueba con otro o actualízalo.", "This browser can't show the whiteboard: it needs WebGL. Try another one or update it.");

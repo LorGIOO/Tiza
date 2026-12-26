@@ -14,6 +14,8 @@ pub(crate) enum Para {
     Tarjeta(Pos2),
     /// Datos para el gráfico que se está preparando.
     Datos(u64),
+    /// La imagen de una fórmula, para sacar su código.
+    Foto,
 }
 pub(crate) struct Llega {
     pub para: Para,
@@ -156,6 +158,15 @@ mod aqui {
     /// Imagen que acaba de pegar el navegador.
     pub(crate) fn pegada() -> Option<Vec<u8>> {
         Some(llama("pegada", &[])?.dyn_into::<js_sys::Uint8Array>().ok()?.to_vec())
+    }
+    /// Encarga leer una fórmula al hilo de la página. Lo que vaya pasando sale por `leido`.
+    pub(crate) fn lee_formula(n: u64, img: &image::RgbaImage) {
+        llama("lee", &[(n as f64).into(), img.width().into(), img.height().into(), js_sys::Uint8Array::from(img.as_raw().as_slice()).into()]);
+    }
+    /// Encargo, qué ha pasado, un número y el código.
+    pub(crate) fn leido() -> Option<(u64, String, f32, String)> {
+        let v = llama("leido", &[])?.dyn_into::<js_sys::Array>().ok()?;
+        Some((v.get(0).as_f64()? as u64, v.get(1).as_string()?, v.get(2).as_f64()? as f32, v.get(3).as_string()?))
     }
     pub(crate) fn puntero() -> Puntero {
         match llama("puntero", &[]).and_then(|v| v.as_string()).as_deref() {

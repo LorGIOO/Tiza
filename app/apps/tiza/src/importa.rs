@@ -137,6 +137,7 @@ impl Pizarra {
                 }
                 Para::Importar(p) => self.importa(ctx, x, p + Vec2::splat(k)),
                 Para::Datos(id) => self.conecta_datos(ctx, id, &x),
+                Para::Foto => self.foto_nueva(ctx, &x.bytes),
             }
             k += 40.0;
             // El siguiente espera a que se conteste a éste.

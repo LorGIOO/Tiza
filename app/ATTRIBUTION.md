@@ -40,3 +40,6 @@ Generated-in-code art is original and has no file to list: the UI icon set (`app
 | `assets/fonts/GUST-FONT-LICENSE.txt` | (licence text) | upstream project | — |  |
 | `../web/icono-256.png` | lorgio | copy of `assets/app-icon/icono-256.png` | MIT OR Apache-2.0 | Web icon |
 | `../web/icono-512.png` | lorgio | copy of `assets/app-icon/icono-512.png` | MIT OR Apache-2.0 | Web icon |
+| `crates/lector/modelo/mira.onnx` | BreezeDeus | https://huggingface.co/breezedeus/pix2text-mfr-1.5 | MIT (`crates/lector/modelo/LICENSE`) | Converted by `crates/lector/modelo/reduce.py`: 8-bit weights and a decoder with memory. Reads formulas in images |
+| `crates/lector/modelo/escribe.onnx` | BreezeDeus | https://huggingface.co/breezedeus/pix2text-mfr-1.5 | MIT (`crates/lector/modelo/LICENSE`) | Converted by `crates/lector/modelo/reduce.py`: 8-bit weights and a decoder with memory. Reads formulas in images |
+| `crates/lector/modelo/piezas.txt` | BreezeDeus | https://huggingface.co/breezedeus/pix2text-mfr-1.5 | MIT (`crates/lector/modelo/LICENSE`) | Converted by `crates/lector/modelo/reduce.py`: 8-bit weights and a decoder with memory. Reads formulas in images |

@@ -9,7 +9,7 @@ for destino in ['x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'wasm32-un
     m = json.loads(subprocess.run(['cargo', '+1.95.0', 'metadata', '--format-version', '1', '--filter-platform', destino], cwd=app, capture_output=True, check=True).stdout)
     paquetes = {p['id']: p for p in m['packages']}
     nodos = {n['id']: n for n in m['resolve']['nodes']}
-    pila, vistos = [i for i, p in paquetes.items() if p['name'] == 'tiza'], set()
+    pila, vistos = [i for i, p in paquetes.items() if p['name'] in ('tiza', 'lector-web')], set()
     while pila:
         i = pila.pop()
         if i not in vistos:

@@ -201,6 +201,10 @@ pub(crate) struct Pizarra {
     pub cuadros: HashMap<u64, crate::taller::Visto>,
     pub muestras: HashMap<(usize, bool), (f32, egui::TextureHandle)>,
     pub taller: Option<crate::taller::Taller>,
+    /// Ventana para sacar el código de una imagen, y quien lo lee.
+    pub foto: Option<crate::foto::Foto>,
+    pub lector: crate::foto::Servicio,
+    pub encargos: u64,
     /// Casilla que ya ha dejado su paso atrás.
     pub tocado: Option<egui::Id>,
     pub ajustes: Ajustes,
@@ -272,6 +276,9 @@ impl Default for Pizarra {
             cuadros: HashMap::new(),
             muestras: HashMap::new(),
             taller: None,
+            foto: None,
+            lector: Default::default(),
+            encargos: 0,
             tocado: None,
             ajustes: Ajustes::default(),
             carpeta: None,
@@ -1071,6 +1078,16 @@ impl Pizarra {
                     self.pon_tex(id, s("tex"));
                 }
                 return Ok(serde_json::json!({ "id": id }));
+            }
+            "foto" => {
+                let ctx = egui::Context::default();
+                if p.get("en_la_pizarra").is_some() {
+                    return Ok(serde_json::json!({ "bien": self.imagen(&std::fs::read(s("ruta")).map_err(|e| e.to_string())?, en) }));
+                }
+                match std::fs::read(s("ruta")) {
+                    Ok(bytes) => self.cola.lock().map_err(|e| e.to_string())?.push(crate::sistema::Llega { para: crate::sistema::Para::Foto, nombre: String::new(), ruta: None, bytes }),
+                    Err(_) => self.abre_foto(&ctx, None, None),
+                }
             }
             "parametrica" => {
                 let i = n("n", 0.0) as usize;

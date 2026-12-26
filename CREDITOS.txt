@@ -20,6 +20,10 @@ Los libros de Excel se leen con calamine (MIT), y las zonas de los gráficos se 
 https://github.com/tafia/calamine
 https://github.com/iShape-Rust
 
+El código de las imágenes lo saca Pix2Text MFR 1.5, de Breezedeus (MIT, en app/crates/lector/modelo/LICENSE), reducido y vuelto a montar. Lo hace funcionar rten (MIT o Apache-2.0).
+https://huggingface.co/breezedeus/pix2text-mfr-1.5
+https://github.com/robertknight/rten
+
 Fuera de Windows, las fórmulas usan TeX Gyre Termes, TeX Gyre Heros y Latin Modern Math, del grupo GUST (licencia GUST, en app/assets/fonts/GUST-FONT-LICENSE.txt).
 https://www.gust.org.pl/projects/e-foundry
 

@@ -9,6 +9,7 @@ mod fichas;
 mod flechas;
 mod fondo;
 mod formula;
+mod foto;
 mod fuentes;
 mod grafica;
 mod hoja;

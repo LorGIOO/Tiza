@@ -1501,7 +1501,7 @@ impl Pizarra {
     fn teclado(&mut self, ui: &Ui, id: Id, imagen: &mut Option<Vec<u8>>) {
         let ctx = ui.ctx();
         // Con una pregunta delante, el teclado es suyo.
-        if self.pregunta.is_some() || self.pdf_nuevo.is_some() || self.atajo_nuevo.is_some() {
+        if self.pregunta.is_some() || self.pdf_nuevo.is_some() || self.foto.is_some() || self.atajo_nuevo.is_some() {
             return;
         }
         let foco = ctx.memory(|m| m.focused());
@@ -1910,6 +1910,7 @@ impl Pizarra {
             }
         }
         self.alto_antes = alto;
+        self.ventana_foto(&ctx, &t, &mut imagen);
         let resp = ui.interact(self.vista, Id::unique("lienzo"), Sense::click_and_drag());
         self.raton(ui, &resp);
         if !mira {

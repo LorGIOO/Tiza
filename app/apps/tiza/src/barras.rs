@@ -378,7 +378,7 @@ impl Pizarra {
                     if self.solo_mira() { self.menu_mira(ui) } else { self.herramientas(ui, t) }
                 };
                 // Si no cabe entera, se desliza con el dedo.
-                if zona.width() < 690.0 {
+                if zona.width() < 760.0 {
                     egui::ScrollArea::horizontal().max_width(zona.width() - 26.0).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(barra));
                 } else {
                     ui.horizontal(&mut barra);
@@ -597,6 +597,9 @@ impl Pizarra {
                 }
             });
         });
+        if kit::boton(ui, "foto", l("Sacar el código de una imagen", "Get the code from an image"), self.foto.is_some(), LADO).clicked() {
+            self.abre_foto(&ctx, None, None);
+        }
         let b = kit::boton(ui, "conecta", &self.con_atajo(l("Conector", "Connector"), "conecta"), self.modo == Modo::Conecta, LADO);
         if b.clicked() {
             self.elige(Modo::Conecta);
@@ -919,7 +922,13 @@ impl Pizarra {
                     self.edita(i.id);
                 }
             }
-            Cosa::Imagen { .. } | Cosa::Pagina { .. } | Cosa::Documento { .. } => self.fila_tamano(ui, v(i.tam)),
+            Cosa::Imagen { .. } | Cosa::Pagina { .. } | Cosa::Documento { .. } => {
+                self.fila_tamano(ui, v(i.tam));
+                if !matches!(i.cosa, Cosa::Documento { .. }) && kit::texto(ui, l("Sacar el código LaTeX", "Get the LaTeX code"), false, ui.available_width()).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.foto_de(&ctx, i.id);
+                }
+            }
             Cosa::Texto { ancho, .. } => {
                 let mut k = ancho.is_some();
                 if kit::fila(ui, l("Ancho fijo", "Fixed width"), |ui| kit::interruptor(ui, &mut k, "ancho")) {
@@ -1348,6 +1357,12 @@ impl Pizarra {
                 && entrada(ui, "editar", l("Editar", "Edit"), l("Intro", "Enter"))
             {
                 self.edita(i.id);
+            }
+            if self.sel.len() == 1
+                && let Some(i) = i.as_ref().filter(|i| matches!(i.cosa, Cosa::Imagen { .. } | Cosa::Pagina { .. }))
+                && entrada(ui, "foto", l("Sacar el código LaTeX", "Get the LaTeX code"), "")
+            {
+                self.foto_de(&ctx, i.id);
             }
             if let Some(Cosa::Mate(f)) = i.as_ref().map(|i| &i.cosa) {
                 let p = !f.pasos;
