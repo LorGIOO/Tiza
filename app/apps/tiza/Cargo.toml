@@ -22,6 +22,7 @@ image = { workspace = true }
 rfd = { workspace = true }
 log = { workspace = true }
 hayro = "0.10"
+resvg = { version = "0.51", default-features = false, features = ["text", "raster-images"] }
 i_overlay = "9.4"
 i_triangle = "0.53"
 flate2 = "1"

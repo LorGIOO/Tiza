@@ -312,6 +312,21 @@ impl Pizarra {
                     None => r,
                 };
                 if let Some(d) = self.cajas.get(&i.id) {
+                    let f = d.fig.map(|f| Rect::from_min_max(r.min + f.min.to_vec2() * z, r.min + f.max.to_vec2() * z));
+                    if let (Some(q), true) = (f, n.viva.is_some()) {
+                        let mal = d.error.clone().filter(|_| !exporta);
+                        // Sin la caja, sus entradas sólo se enseñan al elegirla.
+                        let caja = !n.suelta() || !n.viva.as_ref().is_some_and(|_| d.puertos.is_empty()) && !exporta && self.sel.contains(&i.id);
+                        if caja {
+                            nodos::pinta(p, r, d, n, self.calc.nodos.get(&i.id), z, t, editando);
+                        }
+                        let h = self.calc.nodos.get(&i.id).and_then(|r| r.hecho.clone());
+                        self.pinta_viva(p, q, i.id, n, h.as_ref(), if n.suelta() && !caja { fondo } else { nodos::cuerpo(n, t) }, exporta);
+                        if let Some(e) = mal.filter(|_| !caja) {
+                            p.text(r.left_bottom() + vec2(2.0, 4.0) * z, Align2::LEFT_TOP, e, theme::regular((11.0 * z).max(6.0)), nodos::rojo(t));
+                        }
+                        return;
+                    }
                     nodos::pinta(p, r, d, n, self.calc.nodos.get(&i.id), z, t, editando);
                     if let (Some(f), Some(fig)) = (d.fig, &n.fig) {
                         let q = Rect::from_min_max(r.min + f.min.to_vec2() * z, r.min + f.max.to_vec2() * z);
@@ -382,6 +397,10 @@ impl Pizarra {
         let c = sobre(AUTO, fondo).gamma_multiply(0.55);
         for i in self.items() {
             let Cosa::Nodo(n) = &i.cosa else { continue };
+            // Un dibujo sin su caja no enseña de dónde vienen sus medidas hasta que se elige.
+            if n.suelta() && !self.sel.contains(&i.id) {
+                continue;
+            }
             for k in &n.entradas {
                 if let Some((a, b)) = self.cable(i, k) {
                     let viva = self.sel.contains(&i.id) || self.sel.contains(&k.de);
@@ -858,8 +877,12 @@ impl Pizarra {
                 self.modo = Modo::Elige;
             }
             Modo::Nodo(c) => {
-                let id = self.nuevo_nodo(m - vec2(10.0, 12.0), c);
                 self.modo = Modo::Elige;
+                if c == nodos::Clase::Dibujo {
+                    self.nueva_parametrica(crate::parametrica::Viva::de(crate::parametrica::PLANTILLAS[0].2), Some(m - vec2(10.0, 12.0)));
+                    return;
+                }
+                let id = self.nuevo_nodo(m - vec2(10.0, 12.0), c);
                 self.edita(id);
                 self.panel.foco = c == nodos::Clase::Grafica;
             }
@@ -1299,12 +1322,13 @@ impl Pizarra {
         let mut t = vec2((m.x - fijo.x) * sx, (m.y - fijo.y) * sy).max(Vec2::splat(12.0));
         let Some(base) = self.base.first().cloned() else { return };
         let libre = matches!(base.cosa, Cosa::Forma { .. } | Cosa::Nota { .. } | Cosa::Hoja { .. } | Cosa::Grafica { .. } | Cosa::Nodo(_) | Cosa::Trazo { .. } | Cosa::Marco { .. } | Cosa::Documento { .. });
-        let caja = matches!(&base.cosa, Cosa::Nodo(n) if n.clase != nodos::Clase::Grafica);
-        if !libre || may || caja {
+        let caja = matches!(&base.cosa, Cosa::Nodo(n) if !n.clase.libre());
+        let suelta = matches!(&base.cosa, Cosa::Nodo(n) if n.suelta());
+        if !libre || may || caja || suelta {
             let k = (t.x / antes.width().max(1.0)).max(t.y / antes.height().max(1.0)).clamp(0.05, 40.0);
             t = antes.size() * k;
         }
-        if matches!(base.cosa, Cosa::Hoja { .. } | Cosa::Grafica { .. } | Cosa::Nodo(_)) && !caja {
+        if matches!(base.cosa, Cosa::Hoja { .. } | Cosa::Grafica { .. } | Cosa::Nodo(_)) && !caja && !suelta {
             t = t.max(vec2(140.0, 90.0));
         }
         if matches!(base.cosa, Cosa::Documento { .. }) {
@@ -1835,6 +1859,17 @@ impl Pizarra {
             // Si al usarla se abre otra, manda la nueva.
             if self.muestra_estudio(ui, r, &mut e) && self.estudio.is_none() {
                 self.estudio = Some(e);
+            }
+            self.titulo(ui, &t);
+            self.preguntas(&ctx, &t);
+            self.avisa(ui, &t);
+            self.autoguarda(ahora, false);
+            return;
+        }
+        if let Some(mut e) = self.taller.take() {
+            let r = self.vista;
+            if self.muestra_taller(ui, r, &mut e) && self.taller.is_none() {
+                self.taller = Some(e);
             }
             self.titulo(ui, &t);
             self.preguntas(&ctx, &t);

@@ -109,7 +109,7 @@ impl Pizarra {
     pub fn elige_archivo(&mut self, ctx: &egui::Context) {
         let en = self.sitio_archivo();
         let filtros: sistema::Filtros<'_> = &[
-            (l("PDF, imágenes y datos", "PDF, images and data"), &["pdf", "png", "jpg", "jpeg", "webp", "bmp", "gif", "csv", "tsv", "txt", "dat", "xlsx", "xlsm", "xls", "ods", "db", "sqlite", "sqlite3"]),
+            (l("PDF, imágenes y datos", "PDF, images and data"), &["pdf", "png", "jpg", "jpeg", "webp", "bmp", "gif", "svg", "html", "htm", "csv", "tsv", "txt", "dat", "xlsx", "xlsm", "xls", "ods", "db", "sqlite", "sqlite3"]),
             (l("Todos los archivos", "All files"), &["*"]),
         ];
         sistema::pide(ctx, &self.cola, Para::Importar(en), filtros, true);
@@ -118,7 +118,7 @@ impl Pizarra {
         let en = self.sitio_archivo();
         sistema::pide(ctx, &self.cola, Para::Tarjeta(en), &[], true);
     }
-    fn sitio_archivo(&self) -> Pos2 {
+    pub fn sitio_archivo(&self) -> Pos2 {
         self.cruz.unwrap_or_else(|| self.cam().de(self.libre.left_top() + vec2(60.0, 60.0)))
     }
     /// Trata los archivos que hayan llegado. Se llama en cada fotograma.
@@ -165,6 +165,10 @@ impl Pizarra {
                 None => self.di(ctx, l("No se puede leer el PDF: puede estar protegido o dañado", "Can't read the PDF: it may be protected or damaged")),
             },
             e if IMAGENES.contains(&e) && self.imagen(&x.bytes, en) => {}
+            "svg" | "html" | "htm" if x.bytes.len() <= crate::parametrica::LARGO => {
+                self.nueva_parametrica(crate::parametrica::Viva::de(&String::from_utf8_lossy(&x.bytes)), Some(en));
+                self.encuadra_sel();
+            }
             _ if self.datos_nuevos(ctx, &x, en) => {}
             // Lo que no se sabe enseñar se queda como tarjeta.
             _ => {

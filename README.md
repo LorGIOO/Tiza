@@ -22,12 +22,13 @@ Escribes una fórmula donde quieras, pulsas Intro y Tiza la compone. Si acaba en
 - **Descripción, número y etiqueta** en cada fórmula, para citarla desde cualquier texto.
 - **Bloques de programa** con `if`, `elif`, `else`, `for` y `while`, como en Python.
 - **Cajas de cálculo** unidas con cables, y **hojas de cálculo** dentro de la pizarra.
+- **Imágenes paramétricas**: un SVG o un HTML que toma sus medidas de las cajas y las fórmulas.
 - **41 tipos de gráfico** en dos y tres dimensiones, con una ventana grande para moverlos, medir y rotular. Leen datos de Excel, CSV, texto y bases de datos SQLite.
 - **Dibujo a mano** con pluma, tiza y marcador, que también subraya el texto de un PDF, y con regla, escuadra, cartabón, transportador y compás. En la tableta, dibuja el lápiz y el dedo mueve la vista.
 - **Marcos** de tamaño A0 a A5, pantalla o el que quieras, y herramientas para alinear y repartir.
 - **Capas**: cada una es otra pizarra, con su propio fondo.
 - **Pizarra compartida** en directo, entre la web y las apps.
-- **Importa** PDF e imágenes, adjunta cualquier documento como una tarjeta y **exporta** a SVG, PDF y PNG.
+- **Importa** PDF, imágenes, SVG y HTML, adjunta cualquier documento como una tarjeta y **exporta** a SVG, PDF y PNG.
 
 ![Gráficos distintos en una pizarra](docs/graficos.png)
 
@@ -41,6 +42,33 @@ Escribes una fórmula donde quieras, pulsas Intro y Tiza la compone. Si acaba en
 Sin el `=` del final, la fórmula se queda como está escrita. Para escribir texto, empieza con comillas.
 
 F1 enseña los atajos de teclado, que se pueden cambiar. Las pizarras se guardan como `.tiza`.
+
+## Imágenes paramétricas
+
+![La sección de una columna conectada a siete deslizadores](docs/parametrica.png)
+
+En la barra, elige una de las seis plantillas (columna, columna circular, viga, sección en T, perfil en I y zapata), empieza una nueva o abre un SVG o un HTML tuyo. También puedes arrastrar el archivo o pegar su código.
+
+Cada medida es una entrada: conéctale una caja, define una variable con el mismo nombre en la pizarra o deja el valor que trae el dibujo. El panel pone de una vez una caja por cada medida. Con doble clic se abre el editor: pulsas una parte y, donde había un número, escribes `b` o `h/2 - 5`.
+
+En el código, lo que va entre llaves se calcula:
+
+```xml
+<svg xmlns="http://www.w3.org/2000/svg">
+  <param name="b" value="300 mm"/>
+  <param name="n" value="4"/>
+  <rect width="{b}" height="{b/2}" fill="none" stroke="currentColor" stroke-width="2"/>
+  <circle for="i in 1..n" if="n > 1" cx="{i*b/(n + 1)}" cy="{b/4}" r="8"/>
+  <cota x1="0" y1="0" x2="{b}" y2="0" texto="{b}"/>
+</svg>
+```
+
+- `param` declara una medida con su valor de partida.
+- `for` repite un elemento e `if` lo pone sólo cuando se cumple algo.
+- `cota` dibuja una cota entre dos puntos.
+- Una unidad del dibujo es un milímetro, y se puede cambiar a cm, m o pulgadas.
+
+De un HTML se usa el SVG que lleve dentro. Si no tiene ninguno, se dibujan sus cajas con tamaño, borde, fondo y texto. No se ejecuta su JavaScript ni se cargan archivos o direcciones de fuera.
 
 ## Compartir una pizarra
 

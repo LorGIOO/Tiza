@@ -618,6 +618,8 @@ impl Pizarra {
                 }
             }
         });
+        let b = kit::boton(ui, "parametrica", l("Imagen paramétrica", "Parametric image"), false, LADO);
+        menu(&b, 340.0, |ui| self.menu_parametrica(ui));
         if kit::boton(ui, "hoja", &self.con_atajo(l("Hoja de cálculo", "Spreadsheet"), "hoja"), false, LADO).clicked() {
             self.nueva_hoja();
         }
@@ -627,7 +629,7 @@ impl Pizarra {
         let b = kit::boton(ui, "clip", l("Archivos", "Files"), false, LADO);
         menu(&b, 300.0, |ui| {
             ui.spacing_mut().item_spacing.y = 5.0;
-            if crate::marcos::ficha(ui, "pdf", l("Importar y ver", "Import and show"), l("PDF, imágenes, Excel, CSV, TXT o .db", "PDF, images, Excel, CSV, TXT or .db"), false).clicked() {
+            if crate::marcos::ficha(ui, "pdf", l("Importar y ver", "Import and show"), l("PDF, imágenes, SVG, HTML, Excel, CSV o .db", "PDF, images, SVG, HTML, Excel, CSV or .db"), false).clicked() {
                 self.elige_archivo(&ctx);
                 ui.close();
             }
@@ -1191,6 +1193,10 @@ impl Pizarra {
         }
     }
     fn panel_nodo(&mut self, ui: &mut Ui, id: u64, n: crate::nodos::Nodo, t: &Tokens) {
+        if n.viva.is_some() {
+            self.panel_viva(ui, id, t);
+            return;
+        }
         let mut m = n.clone();
         if n.clase.da() {
             let k = ui.scope_id().with(("nombre", id));
@@ -1419,6 +1425,7 @@ fn nombre_cosa(c: &Cosa) -> &'static str {
         Cosa::Pagina { .. } => l("Página", "Page"),
         Cosa::Hoja { .. } => l("Hoja", "Sheet"),
         Cosa::Grafica { .. } => l("Gráfico", "Plot"),
+        Cosa::Nodo(n) if n.viva.is_some() => l("Dibujo", "Drawing"),
         Cosa::Nodo(n) => n.clase.nombre(),
         Cosa::Marco { .. } => l("Marco", "Frame"),
         Cosa::Documento { .. } => l("Documento", "Document"),

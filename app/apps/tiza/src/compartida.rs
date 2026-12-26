@@ -205,7 +205,12 @@ fn valor(i: &Item) -> Option<serde_json::Value> {
 }
 /// El mismo objeto. Lo que se mide solo no ocupa igual en todas partes, porque depende de las letras de cada equipo.
 fn mismo(a: &Item, b: &Item) -> bool {
-    a == b || matches!((&a.cosa, &b.cosa), (Cosa::Mate(_), Cosa::Mate(_)) | (Cosa::Texto { .. }, Cosa::Texto { .. }) | (Cosa::Nodo(_), Cosa::Nodo(_))) && a.tam != b.tam && *a == Item { tam: a.tam, ..b.clone() }
+    let sola = match (&a.cosa, &b.cosa) {
+        (Cosa::Mate(_), Cosa::Mate(_)) | (Cosa::Texto { .. }, Cosa::Texto { .. }) => true,
+        (Cosa::Nodo(n), Cosa::Nodo(_)) => !n.clase.libre(),
+        _ => false,
+    };
+    a == b || sola && a.tam != b.tam && *a == Item { tam: a.tam, ..b.clone() }
 }
 /// Lo que hay que contar para pasar de una pizarra a otra.
 fn cambios(a: &Sombra, nombre: &str, capas: &[Capa], fuentes: &BTreeMap<String, String>) -> Vec<Op> {
@@ -586,7 +591,7 @@ impl Pizarra {
                         s.pendientes.clear();
                     }
                     self.cierra_edicion();
-                    (self.hoja, self.estudio) = (None, None);
+                    (self.hoja, self.estudio, self.taller) = (None, None, None);
                     self.modo = crate::pizarra::Modo::Elige;
                     self.di(ctx, if podia { l("Ya puedes editar", "You can edit now") } else { l("Ahora sólo puedes ver", "You can only view now") });
                 }
@@ -1343,6 +1348,19 @@ mod pruebas {
         a.borra_capa(0);
         pasa(&a, &mut som, &mut b, &mut s);
         assert!(igual(&a, &b));
+    }
+    #[test]
+    fn el_tamano_de_un_dibujo_viaja() {
+        let mut z = Pizarra::default();
+        let id = z.nueva_parametrica(crate::parametrica::Viva::de(crate::parametrica::VACIA), None);
+        let a = z.item(id).unwrap().clone();
+        let mut b = a.clone();
+        b.tam[0] += 40.0;
+        assert!(!mismo(&a, &b));
+        // Y el objeto entero vuelve igual después de pasar por la red.
+        assert!(mismo(&a, &crate::modelo::item_de(valor(&a).unwrap()).unwrap()));
+        let c = Item { cosa: Cosa::Nodo(crate::nodos::Nodo::default()), ..a };
+        assert!(mismo(&c, &Item { tam: [1.0, 1.0], ..c.clone() }));
     }
     #[test]
     fn deshacer_solo_quita_lo_propio() {

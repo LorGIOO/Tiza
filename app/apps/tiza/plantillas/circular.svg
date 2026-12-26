@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <title>Columna circular</title>
+  <param name="D" value="500 mm"/>
+  <param name="r" value="40 mm"/>
+  <param name="n" value="8"/>
+  <param name="d_s" value="20 mm"/>
+  <param name="d_e" value="10 mm"/>
+
+  <circle r="{D/2}" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="{D/160}"/>
+  <circle r="{D/2 - r - d_e/2}" fill="none" stroke="currentColor" stroke-width="{d_e}"/>
+  <circle for="i in 1..n"
+    cx="{(D/2 - r - d_e - d_s/2)*sin(2*pi*(i - 1)/n)}"
+    cy="{-(D/2 - r - d_e - d_s/2)*cos(2*pi*(i - 1)/n)}"
+    r="{d_s/2}" fill="currentColor"/>
+  <cota x1="{-D/2}" y1="{-D/2}" x2="{D/2}" y2="{-D/2}" texto="{D}" letra="{D/18}"/>
+</svg>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <title>Sección de viga</title>
+  <param name="b" value="300 mm"/>
+  <param name="h" value="500 mm"/>
+  <param name="r" value="35 mm"/>
+  <param name="n_i" value="4"/>
+  <param name="d_i" value="20 mm"/>
+  <param name="n_s" value="2"/>
+  <param name="d_s" value="12 mm"/>
+  <param name="d_e" value="8 mm"/>
+
+  <rect width="{b}" height="{h}" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="{max(b,h)/160}"/>
+  <rect x="{r + d_e/2}" y="{r + d_e/2}" width="{b - 2*r - d_e}" height="{h - 2*r - d_e}" rx="{(min(d_i, d_s) + d_e)/2}" fill="none" stroke="currentColor" stroke-width="{d_e}"/>
+  <!-- Armadura superior -->
+  <circle for="i in 1..n_s" cx="{r + d_e + d_s/2 + (i - 1)*(b - 2*r - 2*d_e - d_s)/max(n_s - 1, 1)}" cy="{r + d_e + d_s/2}" r="{d_s/2}" fill="currentColor"/>
+  <!-- Armadura inferior -->
+  <circle for="i in 1..n_i" cx="{r + d_e + d_i/2 + (i - 1)*(b - 2*r - 2*d_e - d_i)/max(n_i - 1, 1)}" cy="{h - r - d_e - d_i/2}" r="{d_i/2}" fill="currentColor"/>
+  <cota x1="0" y1="0" x2="{b}" y2="0" texto="{b}" letra="{max(b,h)/20}"/>
+  <cota x1="0" y1="{h}" x2="0" y2="0" texto="{h}" letra="{max(b,h)/20}"/>
+</svg>

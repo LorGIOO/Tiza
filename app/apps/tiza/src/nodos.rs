@@ -4,10 +4,12 @@ use crate::iconos::icono;
 use crate::mates::compone::Composicion;
 use crate::mates::{caja, l, visor};
 use crate::modelo::{Forma, Rgb3, clara, rgb};
+use crate::parametrica::{Hecho, Viva};
 use crate::theme::{self, Tokens};
 use egui::{Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, pos2, vec2};
 use nucleo::{E, Hoja, Pide};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use strix_plot::fig::{Fig, Tipo};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -23,8 +25,9 @@ pub(crate) enum Clase {
     Comprueba,
     Resultado,
     Grafica,
+    Dibujo,
 }
-pub(crate) const CLASES: [Clase; 10] = [Clase::Dato, Clase::Deslizador, Clase::Selector, Clase::Formula, Clase::Condicion, Clase::Bloque, Clase::Unidades, Clase::Comprueba, Clase::Resultado, Clase::Grafica];
+pub(crate) const CLASES: [Clase; 11] = [Clase::Dato, Clase::Deslizador, Clase::Selector, Clase::Formula, Clase::Condicion, Clase::Bloque, Clase::Unidades, Clase::Comprueba, Clase::Resultado, Clase::Grafica, Clase::Dibujo];
 impl Clase {
     pub fn nombre(self) -> &'static str {
         match self {
@@ -38,6 +41,7 @@ impl Clase {
             Clase::Comprueba => l("Comprobación", "Check"),
             Clase::Resultado => l("Resultado", "Result"),
             Clase::Grafica => l("Gráfico", "Plot"),
+            Clase::Dibujo => l("Imagen paramétrica", "Parametric image"),
         }
     }
     pub fn ayuda(self) -> &'static str {
@@ -52,6 +56,7 @@ impl Clase {
             Clase::Comprueba => l("Dice si algo se cumple", "Tells whether something holds"),
             Clase::Resultado => l("Muestra un valor en grande con sus pasos", "Shows a value with its steps"),
             Clase::Grafica => l("Dibuja una función de lo que recibe", "Plots a function of its inputs"),
+            Clase::Dibujo => l("Un dibujo con las medidas que recibe", "A drawing sized by its inputs"),
         }
     }
     pub fn icono(self) -> &'static str {
@@ -66,11 +71,16 @@ impl Clase {
             Clase::Comprueba => "comprueba",
             Clase::Resultado => "resultado",
             Clase::Grafica => "grafica",
+            Clase::Dibujo => "parametrica",
         }
     }
     /// Tiene salida.
     pub fn da(self) -> bool {
-        !matches!(self, Clase::Resultado | Clase::Grafica)
+        !matches!(self, Clase::Resultado | Clase::Grafica | Clase::Dibujo)
+    }
+    /// Se le da el tamaño que se quiera, en vez de medirse sola.
+    pub fn libre(self) -> bool {
+        matches!(self, Clase::Grafica | Clase::Dibujo)
     }
     /// Se escribe una fórmula dentro.
     pub fn escribe(self) -> bool {
@@ -104,6 +114,7 @@ pub(crate) struct Nodo {
     /// Aumento de la caja entera, con todo lo que lleva dentro.
     pub escala: f32,
     pub fig: Option<Fig>,
+    pub viva: Option<Viva>,
 }
 impl Dibujo {
     /// La caja con el aumento que se le ha dado.
@@ -122,7 +133,7 @@ impl Dibujo {
 }
 impl Default for Nodo {
     fn default() -> Self {
-        Nodo { clase: Clase::Formula, nombre: String::new(), tex: String::new(), unidad: String::new(), forma: None, entradas: vec![], min: 0.0, max: 10.0, paso: 0.1, valor: 5.0, opciones: vec![], elegida: 0, color: None, pasos: false, escala: 1.0, fig: None }
+        Nodo { clase: Clase::Formula, nombre: String::new(), tex: String::new(), unidad: String::new(), forma: None, entradas: vec![], min: 0.0, max: 10.0, paso: 0.1, valor: 5.0, opciones: vec![], elegida: 0, color: None, pasos: false, escala: 1.0, fig: None, viva: None }
     }
 }
 /// «σ = N/A» → nombre y expresión. Las funciones, «f(x) = …», se dejan enteras.
@@ -153,6 +164,7 @@ impl Nodo {
                 }
                 n.fig = Some(f);
             }
+            Clase::Dibujo => n.viva = Some(Viva::de(crate::parametrica::PLANTILLAS[0].2)),
             Clase::Deslizador => {}
         }
         n
@@ -165,6 +177,7 @@ impl Nodo {
             }
         }
         self.escala = if self.escala.is_finite() { self.escala.clamp(0.2, 20.0) } else { 1.0 };
+        self.viva.iter_mut().for_each(Viva::sana);
         self.opciones.truncate(200);
         self.entradas.truncate(200);
     }
@@ -184,6 +197,7 @@ impl Nodo {
                 }
                 v
             }
+            Clase::Dibujo => self.viva.as_ref().map(Viva::puertos).unwrap_or_default(),
             _ => h.libres(&self.tex),
         }
     }
@@ -211,10 +225,13 @@ pub(crate) struct Res {
     pub cumple: Option<bool>,
     pub pasos: Vec<String>,
     pub salida: Option<nucleo::Salida>,
-    /// Entradas: nombre y si le llega algo (0 nada, 1 una variable de la pizarra, 2 un cable).
+    /// Entradas: nombre y si le llega algo (0 nada, 1 una variable de la pizarra, 2 un cable, 3 su
+    /// valor de partida).
     pub puertos: Vec<(String, u8)>,
     /// Variables con las que dibuja un gráfico.
     pub ambito: Option<Hoja>,
+    /// Dibujo de una imagen paramétrica, con sus medidas.
+    pub hecho: Option<Arc<Hecho>>,
 }
 /// Nombre interno con el que viaja el resultado de una caja por los cables.
 fn clave(id: u64) -> String {
@@ -238,6 +255,26 @@ pub(crate) fn calcula(h: &mut Hoja, id: u64, n: &Nodo) -> Res {
             None => u8::from(h.nombres().contains(&p)),
         };
         r.puertos.push((p, e));
+    }
+    if let (Clase::Dibujo, Some(v)) = (n.clase, &n.viva) {
+        let doc = crate::parametrica::lee(&v.fuente);
+        for (p, e) in &mut r.puertos {
+            // Lo que no llega de ningún sitio usa el valor que trae el dibujo.
+            if (*e == 0 || !m.nombres().contains(p))
+                && let Some(d) = doc.medidas.iter().find(|d| d.nombre == *p)
+                && let Some(x) = m.clone().calcula(&formula::arregla(&d.valor)).valor
+            {
+                m.pon(p, x);
+                *e = if *e == 2 { 2 } else { 3 };
+            }
+        }
+        let h = crate::parametrica::hazlo(v, &m);
+        r.error = match r.puertos.iter().filter(|p| p.1 == 0).map(|p| crate::parametrica::llano(&p.0)).collect::<Vec<_>>() {
+            v if v.is_empty() => h.error.clone(),
+            v => Some(format!("{} {}", l("Falta", "Missing"), v.join(", "))),
+        };
+        r.hecho = Some(h);
+        return r;
     }
     if n.clase == Clase::Grafica {
         r.ambito = Some(m);
@@ -343,7 +380,14 @@ pub(crate) fn compone(ctx: &egui::Context, n: &Nodo, r: Option<&Res>, t: &Tokens
         d.partes.push((b, vec2(izq, base)));
     };
     match n.clase {
-        Clase::Grafica => {
+        Clase::Grafica | Clase::Dibujo => {
+            d.error = r.error.clone();
+            // Un dibujo sin medidas y sin caja es una imagen: ocupa todo su sitio.
+            if n.suelta() && r.puertos.is_empty() {
+                d.fig = Some(Rect::from_min_size(Pos2::ZERO, antes));
+                d.tam = antes;
+                return d;
+            }
             let tam = vec2(antes.x.max(220.0) - izq - 10.0, antes.y.max(170.0) - CAB - 10.0);
             d.fig = Some(Rect::from_min_size(pos2(izq, CAB + 4.0), tam));
             d.tam = vec2(izq + tam.x + 10.0, (CAB + tam.y + 10.0).max(alto_p));

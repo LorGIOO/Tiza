@@ -197,6 +197,12 @@ pub(crate) struct Pizarra {
     pub cajas: HashMap<u64, nodos::Dibujo>,
     pub citas: crate::fichas::Citas,
     pub texturas: HashMap<u64, egui::TextureHandle>,
+    /// Imágenes paramétricas compuestas, y las muestras de su menú.
+    pub cuadros: HashMap<u64, crate::taller::Visto>,
+    pub muestras: HashMap<(usize, bool), (f32, egui::TextureHandle)>,
+    pub taller: Option<crate::taller::Taller>,
+    /// Casilla que ya ha dejado su paso atrás.
+    pub tocado: Option<egui::Id>,
     pub ajustes: Ajustes,
     pub carpeta: Option<PathBuf>,
     pub hoja: Option<(u64, hoja::Vista)>,
@@ -263,6 +269,10 @@ impl Default for Pizarra {
             cajas: HashMap::new(),
             citas: crate::fichas::Citas::default(),
             texturas: HashMap::new(),
+            cuadros: HashMap::new(),
+            muestras: HashMap::new(),
+            taller: None,
+            tocado: None,
             ajustes: Ajustes::default(),
             carpeta: None,
             hoja: None,
@@ -414,6 +424,7 @@ impl Pizarra {
         let ids: HashSet<u64> = self.items().iter().map(|i| i.id).collect();
         self.sel.retain(|s| ids.contains(s));
         self.texturas.retain(|k, _| ids.contains(k));
+        self.cuadros.retain(|k, _| ids.contains(k));
         self.dibujos.clear();
         self.empuja = None;
     }
@@ -797,6 +808,7 @@ impl Pizarra {
                 self.abre_documento(id);
             }
             Cosa::Grafica { .. } => self.abre_estudio(id),
+            Cosa::Nodo(n) if n.viva.is_some() => self.abre_taller(id),
             Cosa::Nodo(_) => {
                 self.sel = vec![id];
                 self.pon_panel(true);
@@ -902,6 +914,7 @@ impl Pizarra {
         self.fuentes = a.fuentes;
         self.tablas = Default::default();
         self.estudio = None;
+        self.taller = None;
         self.nombre = a.nombre;
         // Cada objeto tiene un número único en todo el documento.
         self.sig = self.capas.iter().flat_map(|c| &c.items).map(|i| i.id).max().unwrap_or(0).min(1 << 60);
@@ -917,6 +930,7 @@ impl Pizarra {
         self.delante.clear();
         self.sel.clear();
         self.texturas.clear();
+        self.cuadros.clear();
         self.dibujos.clear();
         self.cajas.clear();
         self.grabados.clear();
@@ -1058,6 +1072,16 @@ impl Pizarra {
                 }
                 return Ok(serde_json::json!({ "id": id }));
             }
+            "parametrica" => {
+                let i = n("n", 0.0) as usize;
+                let id = self.nueva_parametrica(crate::parametrica::Viva::de(crate::parametrica::PLANTILLAS[i % 6].2), Some(en));
+                if p.get("cajas").is_some() {
+                    self.calcula();
+                    let v: Vec<String> = self.calc.nodos.get(&id).map(|r| r.puertos.iter().map(|p| p.0.clone()).collect()).unwrap_or_default();
+                    self.cajas_de(id, &v, nodos::Clase::Deslizador);
+                }
+                return Ok(serde_json::json!({ "id": id }));
+            }
             "comparte" => {
                 let ctx = egui::Context::default();
                 self.comparte(&ctx);
@@ -1127,6 +1151,11 @@ impl Pizarra {
         // El enlace de una pizarra compartida es para entrar en ella.
         if s.starts_with(crate::compartida::WEB) && sesion::es_enlace(&s) && self.sesion.is_none() {
             self.ventana_sesion.invita(s);
+            return;
+        }
+        // El código de un dibujo se pega como dibujo.
+        if crate::parametrica::es_codigo(&s) {
+            self.nueva_parametrica(crate::parametrica::Viva::de(&s), None);
             return;
         }
         let p = self.cruz.unwrap_or_else(|| self.cam().de(self.libre.center()));

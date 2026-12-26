@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <title>Sección de columna</title>
+  <param name="b" value="300 mm"/>
+  <param name="h" value="400 mm"/>
+  <param name="r" value="40 mm"/>
+  <param name="n_b" value="3"/>
+  <param name="n_h" value="4"/>
+  <param name="d_s" value="20 mm"/>
+  <param name="d_e" value="8 mm"/>
+
+  <!-- Hormigón -->
+  <rect width="{b}" height="{h}" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="{max(b,h)/160}"/>
+  <!-- Estribo -->
+  <rect x="{r + d_e/2}" y="{r + d_e/2}" width="{b - 2*r - d_e}" height="{h - 2*r - d_e}" rx="{(d_s + d_e)/2}" fill="none" stroke="currentColor" stroke-width="{d_e}"/>
+  <!-- Barras del contorno -->
+  <g for="i in 1..n_b">
+    <circle for="j in 1..n_h" if="i == 1 or i == n_b or j == 1 or j == n_h"
+      cx="{r + d_e + d_s/2 + (i - 1)*(b - 2*r - 2*d_e - d_s)/max(n_b - 1, 1)}"
+      cy="{r + d_e + d_s/2 + (j - 1)*(h - 2*r - 2*d_e - d_s)/max(n_h - 1, 1)}"
+      r="{d_s/2}" fill="currentColor"/>
+  </g>
+  <cota x1="0" y1="0" x2="{b}" y2="0" texto="{b}" letra="{max(b,h)/18}"/>
+  <cota x1="0" y1="{h}" x2="0" y2="0" texto="{h}" letra="{max(b,h)/18}"/>
+</svg>

@@ -7,6 +7,7 @@ Pizarra infinita para Windows, Linux, Android y la web (egui/eframe, Rust 1.95.0
 - `apps/tiza/src/pizarra.rs`: estado, archivo, cálculo de la capa y órdenes. `lienzo.rs`: dibujo y gestos. `barras.rs`: barra de ventana, herramientas y panel. `kit.rs`: botones, deslizadores y colores.
 - `flechas.rs`: recorrido de los conectores y cómo se doblan. `formula.rs`: campo LaTeX y composición del desarrollo. `mates/`: lector de LaTeX, composición y editor montado. `nodos.rs`: cajas con cables. `unidades.rs`: ventana de unidades.
 - `grafica.rs`: panel de gráficos; el dibujo está en `crates/plot/src/fig.rs` y `mas.rs`. `hoja.rs`: hojas de cálculo.
+- `parametrica.rs`: SVG y HTML con medidas entre llaves; lee, calcula y compone. `taller.rs`: cómo se ven en la pizarra, su panel y su editor. `plantillas/`: los dibujos de partida. Lo que entra tiene topes (`TOPE`, `copias`, `foto`): no quitarlos.
 - `tiza.rs`, `instrumentos.rs`, `fondo.rs`, `texto.rs`, `pdf.rs`, `exporta.rs`: lo que dice su nombre.
 - `estudio.rs`: ventana grande de un gráfico. `fuentes.rs` y `crates/datos`: tablas de Excel, CSV, texto y SQLite. `fichas.rs`: descripción, número y etiqueta. `marcos.rs`: marcos y alinear. `importa.rs`: lo que entra de fuera. `atajos.rs`: teclas.
 - `compartida.rs`: pizarra compartida. La red está en `crates/sesion`: sólo por repetidor, sin puertos abiertos. Quien comparte ordena los cambios y comprueba los permisos.

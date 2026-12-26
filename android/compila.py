@@ -1,5 +1,5 @@
 # Hace la app de Android con las herramientas del SDK, sin Gradle.
-# Uso: python android/compila.py 1.1.0 <carpeta de la web ya compilada> <salida.apk>
+# Uso: python android/compila.py 1.2.0 <carpeta de la web ya compilada> <salida.apk>
 # La firma sale de TIZA_FIRMA (almacén) y TIZA_FIRMA_CLAVE (archivo con su contraseña), que no están en el repositorio.
 import os, pathlib, shutil, subprocess, sys, zipfile
 from PIL import Image

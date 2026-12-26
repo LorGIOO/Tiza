@@ -161,6 +161,18 @@ impl Pizarra {
                 let f = z.fondo_en(i, fondo);
                 z.pinta_item(p, &cam, i, &t, f, true);
             });
+            // Una imagen paramétrica sale en contornos, no como la imagen que se ve en pantalla.
+            if matches!(&i.cosa, Cosa::Nodo(n) if n.viva.is_some())
+                && let Some((r, x)) = { let f = self.fondo_en(i, fondo); self.viva_exportada(i.id, cam.r(i.rect()), f, &t) }
+            {
+                match x {
+                    Ok(v) => v.into_iter().for_each(|c| conv.camino(&c)),
+                    Err(m) => {
+                        conv.piezas.push(Pieza::Imagen { r, img: conv.imgs.len() });
+                        conv.imgs.push(Imagen { w: m.size[0] as u32, h: m.size[1] as u32, rgba: m.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect(), jpeg: None });
+                    }
+                }
+            }
         }
         Some(Hoja { tam: r.size(), piezas: conv.piezas })
     }
@@ -306,6 +318,37 @@ impl Conversor<'_> {
         }
         d.push(Ord::Z);
         self.pon(d, r.fill, borde(&r.stroke));
+    }
+    fn camino(&mut self, c: &crate::parametrica::Camino) {
+        use resvg::tiny_skia::PathSegment as S;
+        let q = |p: resvg::tiny_skia::Point| pos2(p.x, p.y);
+        let mut d = vec![];
+        let mut en = Pos2::ZERO;
+        for s in c.d.segments() {
+            match s {
+                S::MoveTo(p) => {
+                    d.push(Ord::M(q(p)));
+                    en = q(p);
+                }
+                S::LineTo(p) => {
+                    d.push(Ord::L(q(p)));
+                    en = q(p);
+                }
+                S::QuadTo(a, b) => {
+                    let (a, b) = (q(a), q(b));
+                    d.push(Ord::C(en + (a - en) * (2.0 / 3.0), b + (a - b) * (2.0 / 3.0), b));
+                    en = b;
+                }
+                S::CubicTo(a, b, p) => {
+                    d.push(Ord::C(q(a), q(b), q(p)));
+                    en = q(p);
+                }
+                S::Close => d.push(Ord::Z),
+            }
+        }
+        if c.color.a() > 0 {
+            self.piezas.push(Pieza::Camino { d, relleno: Some(c.color), par: c.par, borde: None });
+        }
     }
     fn glifo(&mut self, f: &FontFamily, c: char) -> Option<Arc<(Vec<Ord>, f32)>> {
         if let Some(g) = self.glifos.get(&(f.clone(), c)) {

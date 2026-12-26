@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <title>Perfil en I</title>
+  <param name="h" value="300 mm"/>
+  <param name="b" value="150 mm"/>
+  <param name="t_w" value="7.1 mm"/>
+  <param name="t_f" value="10.7 mm"/>
+  <param name="r_1" value="15 mm"/>
+
+  <path d="M{-b/2} 0 H{b/2} V{t_f} H{t_w/2 + r_1} A{r_1} {r_1} 0 0 0 {t_w/2} {t_f + r_1} V{h - t_f - r_1} A{r_1} {r_1} 0 0 0 {t_w/2 + r_1} {h - t_f} H{b/2} V{h} H{-b/2} V{h - t_f} H{-t_w/2 - r_1} A{r_1} {r_1} 0 0 0 {-t_w/2} {h - t_f - r_1} V{t_f + r_1} A{r_1} {r_1} 0 0 0 {-t_w/2 - r_1} {t_f} H{-b/2} Z" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="{max(b,h)/220}"/>
+  <cota x1="{-b/2}" y1="0" x2="{b/2}" y2="0" texto="{b}" letra="{max(b,h)/20}"/>
+  <cota x1="{-b/2}" y1="{h}" x2="{-b/2}" y2="0" texto="{h}" letra="{max(b,h)/20}"/>
+  <text x="{t_w/2 + h/40}" y="{h/2}" font-size="{max(b,h)/24}" fill="currentColor">{t_w}</text>
+  <text x="{b/2 + h/40}" y="{t_f}" font-size="{max(b,h)/24}" fill="currentColor">{t_f}</text>
+</svg>

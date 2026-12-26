@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <title>Zapata</title>
+  <param name="B" value="2 m"/>
+  <param name="H" value="500 mm"/>
+  <param name="c" value="400 mm"/>
+  <param name="H_c" value="800 mm"/>
+  <param name="r" value="70 mm"/>
+  <param name="d_s" value="16 mm"/>
+  <param name="s" value="200 mm"/>
+
+  <!-- Pilar y zapata -->
+  <path d="M{-c/2} {-H_c} V0 H{-B/2} V{H} H{B/2} V0 H{c/2} V{-H_c}" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="{B/220}" stroke-linejoin="round"/>
+  <!-- Terreno -->
+  <path d="M{-B*0.62} {H} H{B*0.62}" stroke="currentColor" stroke-width="{B/320}" stroke-dasharray="{B/40} {B/80}"/>
+  <!-- Parrilla: una barra a lo largo y las otras de punta -->
+  <path d="M{-B/2 + r} {H - r - H/4} V{H - r - d_s/2} H{B/2 - r} V{H - r - H/4}" fill="none" stroke="currentColor" stroke-width="{d_s}" stroke-linejoin="round"/>
+  <circle for="x in 0..B - 2*r - 2*d_s step s" cx="{-B/2 + r + 1.5*d_s + x}" cy="{H - r - 1.5*d_s}" r="{d_s/2}" fill="currentColor"/>
+  <!-- Esperas -->
+  <path for="k in 0..1" d="M{(2*k - 1)*(c/2 - r)} {-H_c} V{H - r - 2.5*d_s} h{(2*k - 1)*H/3}" fill="none" stroke="currentColor" stroke-width="{d_s}" stroke-linejoin="round"/>
+  <cota x1="{B/2}" y1="{H}" x2="{-B/2}" y2="{H}" texto="{B}" letra="{B/28}"/>
+  <cota x1="{-B/2}" y1="{H}" x2="{-B/2}" y2="0" texto="{H}" letra="{B/28}"/>
+  <cota x1="{-c/2}" y1="{-H_c}" x2="{c/2}" y2="{-H_c}" texto="{c}" letra="{B/28}"/>
+</svg>

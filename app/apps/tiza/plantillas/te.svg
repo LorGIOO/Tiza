@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <title>Sección en T</title>
+  <param name="b_f" value="800 mm"/>
+  <param name="h_f" value="150 mm"/>
+  <param name="b_w" value="300 mm"/>
+  <param name="h" value="600 mm"/>
+
+  <path d="M{-b_f/2} 0 H{b_f/2} V{h_f} H{b_w/2} V{h} H{-b_w/2} V{h_f} H{-b_f/2} Z" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="{max(b_f,h)/160}" stroke-linejoin="round"/>
+  <cota x1="{-b_f/2}" y1="0" x2="{b_f/2}" y2="0" texto="{b_f}" letra="{max(b_f,h)/22}"/>
+  <cota x1="{b_w/2}" y1="{h}" x2="{-b_w/2}" y2="{h}" texto="{b_w}" letra="{max(b_f,h)/22}"/>
+  <cota x1="{-b_f/2}" y1="{h}" x2="{-b_f/2}" y2="0" texto="{h}" letra="{max(b_f,h)/22}"/>
+  <cota x1="{b_f/2}" y1="0" x2="{b_f/2}" y2="{h_f}" texto="{h_f}" letra="{max(b_f,h)/22}"/>
+</svg>
