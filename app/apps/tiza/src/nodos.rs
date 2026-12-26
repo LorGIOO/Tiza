@@ -106,6 +106,17 @@ pub(crate) struct Nodo {
     pub max: f64,
     pub paso: f64,
     pub valor: f64,
+    /// El deslizador sólo da números enteros.
+    pub entero: bool,
+    /// El carril va por décadas: para valores de tamaños muy distintos.
+    pub log: bool,
+    /// Escribe el mínimo y el máximo bajo el carril.
+    pub extremos: bool,
+    pub largo: f32,
+    /// Lo que pone en la cabecera en vez del nombre de la caja.
+    pub titulo: String,
+    /// Lo que dice una comprobación cuando cumple y cuando no.
+    pub dice: [String; 2],
     /// Opciones de un selector: rótulo y valor.
     pub opciones: Vec<[String; 2]>,
     pub elegida: usize,
@@ -131,9 +142,11 @@ impl Dibujo {
         self
     }
 }
+/// Largo del carril de un deslizador.
+const LARGO: f32 = 150.0;
 impl Default for Nodo {
     fn default() -> Self {
-        Nodo { clase: Clase::Formula, nombre: String::new(), tex: String::new(), unidad: String::new(), forma: None, entradas: vec![], min: 0.0, max: 10.0, paso: 0.1, valor: 5.0, opciones: vec![], elegida: 0, color: None, pasos: false, escala: 1.0, fig: None, viva: None }
+        Nodo { clase: Clase::Formula, nombre: String::new(), tex: String::new(), unidad: String::new(), forma: None, entradas: vec![], min: 0.0, max: 10.0, paso: 0.1, valor: 5.0, entero: false, log: false, extremos: false, largo: LARGO, titulo: String::new(), dice: Default::default(), opciones: vec![], elegida: 0, color: None, pasos: false, escala: 1.0, fig: None, viva: None }
     }
 }
 /// «σ = N/A» → nombre y expresión. Las funciones, «f(x) = …», se dejan enteras.
@@ -164,7 +177,7 @@ impl Nodo {
                 }
                 n.fig = Some(f);
             }
-            Clase::Dibujo => n.viva = Some(Viva::de(crate::parametrica::PLANTILLAS[0].2)),
+            Clase::Dibujo => n.viva = Some(Viva::de(crate::parametrica::VACIA)),
             Clase::Deslizador => {}
         }
         n
@@ -177,6 +190,13 @@ impl Nodo {
             }
         }
         self.escala = if self.escala.is_finite() { self.escala.clamp(0.2, 20.0) } else { 1.0 };
+        self.largo = if self.largo.is_finite() { self.largo.clamp(60.0, 1000.0) } else { LARGO };
+        self.paso = self.paso.max(0.0);
+        for s in self.dice.iter_mut().chain([&mut self.titulo]) {
+            if s.chars().count() > 200 {
+                *s = s.chars().take(200).collect();
+            }
+        }
         self.viva.iter_mut().for_each(Viva::sana);
         self.opciones.truncate(200);
         self.entradas.truncate(200);
@@ -203,10 +223,36 @@ impl Nodo {
     }
     /// Lleva el valor del deslizador a `x`, ajustado a su paso.
     pub fn desliza(&mut self, x: f64) {
-        let (a, b) = (self.min.min(self.max), self.min.max(self.max));
-        let x = if self.paso > 0.0 { a + ((x - a) / self.paso).round() * self.paso } else { x };
+        let (mut a, mut b, mut paso) = (self.min.min(self.max), self.min.max(self.max), self.paso);
+        if self.entero {
+            (a, b, paso) = (a.ceil(), b.floor().max(a.ceil()), paso.round().max(1.0));
+        }
+        let x = if paso > 0.0 { a + ((x - a) / paso).round() * paso } else { x };
         // Sin restos binarios: 0,30000000000000004.
-        self.valor = format!("{:.10}", x.clamp(a, b)).parse().unwrap_or(a);
+        self.valor = format!("{:.12}", x.clamp(a, b)).parse().unwrap_or(a);
+    }
+    /// Los dos extremos tienen que ser positivos para ir por décadas.
+    pub fn decadas(&self) -> bool {
+        self.log && self.min > 0.0 && self.max > 0.0
+    }
+    /// Valor que toca a una fracción del carril.
+    pub fn en(&self, k: f64) -> f64 {
+        if self.decadas() { self.min * (self.max / self.min).powf(k) } else { self.min + (self.max - self.min) * k }
+    }
+    /// Fracción del carril a la que está el valor.
+    pub fn fraccion(&self) -> f32 {
+        let k = if self.max == self.min {
+            0.0
+        } else if self.decadas() {
+            (self.valor / self.min).ln() / (self.max / self.min).ln()
+        } else {
+            (self.valor - self.min) / (self.max - self.min)
+        };
+        if k.is_finite() { k.clamp(0.0, 1.0) as f32 } else { 0.0 }
+    }
+    /// Lo que pone en la cabecera.
+    pub fn rotulo(&self) -> &str {
+        if self.titulo.trim().is_empty() { self.clase.nombre() } else { self.titulo.trim() }
     }
     fn expresion(&self) -> String {
         match self.clase {
@@ -215,6 +261,11 @@ impl Nodo {
             _ => self.tex.clone(),
         }
     }
+}
+/// Decimales que hacen falta para escribir un número.
+fn decimales(x: f64) -> usize {
+    let s = format!("{x:.9}");
+    s.trim_end_matches('0').split_once('.').map_or(0, |p| p.1.len())
 }
 /// Resultado de una caja.
 #[derive(Default)]
@@ -285,7 +336,11 @@ pub(crate) fn calcula(h: &mut Hoja, id: u64, n: &Nodo) -> Res {
     if e.trim().is_empty() {
         return r;
     }
-    let forma = n.forma.map(Forma::nucleo);
+    let mut forma = n.forma.map(Forma::nucleo);
+    // Sin formato propio, el deslizador enseña los decimales con los que salta: si no, parecería quieto.
+    if forma.is_none() && n.clase == Clase::Deslizador && decimales(n.paso).max(decimales(n.valor).min(4)) > h.formato.dec {
+        forma = Some(nucleo::Formato { dec: decimales(n.paso).max(decimales(n.valor).min(4)), ..h.formato.clone() });
+    }
     let suya = |s: &str| Pide { tex: s.into(), unidad: if n.clase == Clase::Deslizador { String::new() } else { n.unidad.clone() }, formato: forma.clone() };
     let salida = m.calcula_con(&[suya(&e)]).pop();
     let Some(s) = salida else { return r };
@@ -354,6 +409,11 @@ pub(crate) struct Dibujo {
     /// Sitio del resultado, para pulsarlo.
     pub resultado: Option<Rect>,
 }
+/// Un extremo del carril, corto.
+fn extremo(x: f64) -> String {
+    let s = if x != 0.0 && (x.abs() < 1e-4 || x.abs() >= 1e9) { return format!("{x:e}").replace('e', "\\cdot 10^{") + "}" } else { format!("{x:.6}") };
+    strix_plot::fig::separa(s.trim_end_matches('0').trim_end_matches('.'))
+}
 const CAB: f32 = 25.0;
 pub(crate) fn compone(ctx: &egui::Context, n: &Nodo, r: Option<&Res>, t: &Tokens, antes: Vec2) -> Dibujo {
     let mut d = Dibujo::default();
@@ -394,10 +454,19 @@ pub(crate) fn compone(ctx: &egui::Context, n: &Nodo, r: Option<&Res>, t: &Tokens
             return d;
         }
         Clase::Deslizador => {
-            d.pista = Some(Rect::from_min_size(pos2(izq + 2.0, y + 4.0), vec2(150.0, 14.0)));
+            d.pista = Some(Rect::from_min_size(pos2(izq + 2.0, y + 4.0), vec2(n.largo, 14.0)));
             y += 26.0;
+            if n.extremos {
+                let alto = y + 6.0;
+                for (x, lado) in [(n.min, 0.0), (n.max, 1.0)] {
+                    let b = visor::compone(ctx, &caja::lee(&extremo(x)), 11.0, t.text_dim, false);
+                    let x = izq + 2.0 + (n.largo - b.w) * lado;
+                    d.partes.push((b, vec2(x, alto)));
+                }
+                y += 13.0;
+            }
             pon(&mut d, visor::compone(ctx, &caja::lee(&r.valor), z, t.text, false), &mut y, 5.0);
-            w.set(w.get().max(156.0));
+            w.set(w.get().max(n.largo + 6.0));
         }
         Clase::Selector => {
             for o in &n.opciones {
@@ -430,7 +499,8 @@ pub(crate) fn compone(ctx: &egui::Context, n: &Nodo, r: Option<&Res>, t: &Tokens
             let y0 = y;
             let grande = if matches!(n.clase, Clase::Resultado | Clase::Unidades) { 1.35 } else { 1.05 };
             if n.clase == Clase::Comprueba && r.cumple.is_some() {
-                let s = if r.cumple == Some(true) { l("Cumple", "Passes") } else { l("No cumple", "Fails") };
+                let suyo = n.dice[usize::from(r.cumple != Some(true))].trim();
+                let s = if !suyo.is_empty() { suyo } else if r.cumple == Some(true) { l("Cumple", "Passes") } else { l("No cumple", "Fails") };
                 let c = if r.cumple == Some(true) { verde(t) } else { rojo(t) };
                 pon(&mut d, visor::compone(ctx, &caja::lee(&format!("\\text{{{s}}}")), z, c, false), &mut y, 5.0);
             } else if falta {
@@ -442,7 +512,7 @@ pub(crate) fn compone(ctx: &egui::Context, n: &Nodo, r: Option<&Res>, t: &Tokens
             d.resultado = Some(Rect::from_min_max(pos2(izq, y0), pos2(izq + w.get(), y)));
         }
     }
-    let titulo = ctx.fonts_mut(|f| f.layout_no_wrap(n.clase.nombre().into(), theme::regular(11.0), t.text)).size().x;
+    let titulo = ctx.fonts_mut(|f| f.layout_no_wrap(n.rotulo().into(), theme::regular(11.0), t.text)).size().x;
     let cab = visor::compone(ctx, &caja::lee(&formula::arregla(&n.nombre)), 14.0, t.text, false);
     let ancho = (izq + w.get() + 16.0).max(titulo + cab.w + 52.0);
     if n.clase.da() && !n.nombre.is_empty() {
@@ -493,7 +563,7 @@ pub(crate) fn pinta(p: &Painter, r: Rect, d: &Dibujo, n: &Nodo, res: Option<&Res
     let ct = if n.color.is_some() { if clara(tono) { Color32::from_rgb(30, 30, 29) } else { Color32::WHITE } } else { t.text_dim };
     icono(p, Rect::from_center_size(cab.left_center() + vec2(14.0, 0.0) * z, Vec2::splat(13.0 * z)), n.clase.icono(), ct);
     if z > 0.25 {
-        p.text(cab.left_center() + vec2(25.0, 0.0) * z, Align2::LEFT_CENTER, n.clase.nombre(), theme::regular(11.0 * z), ct);
+        p.text(cab.left_center() + vec2(25.0, 0.0) * z, Align2::LEFT_CENTER, n.rotulo(), theme::regular(11.0 * z), ct);
     }
     p.rect_stroke(r, 7.0 * z, Stroke::new((1.0 * z).clamp(0.8, 2.0), borde), StrokeKind::Inside);
     let q = |v: Vec2| r.min + v * lienzo;
@@ -507,7 +577,7 @@ pub(crate) fn pinta(p: &Painter, r: Rect, d: &Dibujo, n: &Nodo, res: Option<&Res
     }
     if let Some(s) = d.pista {
         let s = Rect::from_min_max(q(s.min.to_vec2()), q(s.max.to_vec2()));
-        let k = if n.max == n.min { 0.0 } else { ((n.valor - n.min) / (n.max - n.min)).clamp(0.0, 1.0) as f32 };
+        let k = n.fraccion();
         let c = s.center().y;
         let x = s.min.x + s.width() * k;
         p.line_segment([s.left_center(), s.right_center()], Stroke::new(3.0 * z, t.border_strong));
@@ -579,5 +649,26 @@ mod pruebas {
         n.paso = 0.0;
         n.desliza(1.25);
         assert_eq!(n.valor, 1.25);
+        (n.min, n.max, n.paso, n.entero) = (0.5, 9.7, 0.1, true);
+        for (x, y) in [(0.0, 1.0), (3.4, 3.0), (99.0, 9.0)] {
+            n.desliza(x);
+            assert_eq!(n.valor, y);
+        }
+        // Por décadas, el centro es la media geométrica.
+        (n.min, n.max, n.paso, n.entero, n.log) = (0.01, 100.0, 0.0, false, true);
+        n.desliza(n.en(0.5));
+        assert!((n.valor - 1.0).abs() < 1e-9 && (n.fraccion() - 0.5).abs() < 1e-6);
+        // Con un extremo que no es positivo, vuelve a ser recto.
+        n.min = 0.0;
+        assert_eq!(n.en(0.5), 50.0);
+    }
+    #[test]
+    fn el_deslizador_ensena_los_decimales_de_su_paso() {
+        let n = Nodo { paso: 0.00001, valor: 0.12345, ..Nodo::nuevo(Clase::Deslizador, "a".into()) };
+        let v = calcula(&mut Hoja::new(), 1, &n).valor;
+        assert!(v.contains("12345"), "{v}");
+        let n = Nodo { forma: Some(Forma { dec: 2, modo: 0, fijos: false }), ..n };
+        let v = calcula(&mut Hoja::new(), 1, &n).valor;
+        assert!(v.contains("12") && !v.contains("123"), "{v}");
     }
 }

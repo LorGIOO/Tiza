@@ -321,7 +321,10 @@ impl Pizarra {
                             nodos::pinta(p, r, d, n, self.calc.nodos.get(&i.id), z, t, editando);
                         }
                         let h = self.calc.nodos.get(&i.id).and_then(|r| r.hecho.clone());
-                        self.pinta_viva(p, q, i.id, n, h.as_ref(), if n.suelta() && !caja { fondo } else { nodos::cuerpo(n, t) }, exporta);
+                        let base = if n.suelta() && !caja { fondo } else { nodos::cuerpo(n, t) };
+                        if self.pinta_viva(p, q, i.id, n, h.as_ref(), base, exporta).is_none() && !exporta {
+                            self.pinta_vacia(p, q, i.id, base, l("Doble clic para dibujar", "Double-click to draw"));
+                        }
                         if let Some(e) = mal.filter(|_| !caja) {
                             p.text(r.left_bottom() + vec2(2.0, 4.0) * z, Align2::LEFT_TOP, e, theme::regular((11.0 * z).max(6.0)), nodos::rojo(t));
                         }
@@ -879,7 +882,8 @@ impl Pizarra {
             Modo::Nodo(c) => {
                 self.modo = Modo::Elige;
                 if c == nodos::Clase::Dibujo {
-                    self.nueva_parametrica(crate::parametrica::Viva::de(crate::parametrica::PLANTILLAS[0].2), Some(m - vec2(10.0, 12.0)));
+                    let id = self.nueva_parametrica(crate::parametrica::Viva::de(crate::parametrica::VACIA), Some(m - vec2(10.0, 12.0)));
+                    self.abre_taller(id);
                     return;
                 }
                 let id = self.nuevo_nodo(m - vec2(10.0, 12.0), c);
@@ -1011,7 +1015,7 @@ impl Pizarra {
         let Some(i) = self.muta(id) else { return };
         let k = f64::from((m.x - i.pos[0] - r.min.x) / r.width()).clamp(0.0, 1.0);
         if let Cosa::Nodo(n) = &mut i.cosa {
-            n.desliza(n.min + (n.max - n.min) * k);
+            n.desliza(n.en(k));
         }
     }
     // ------------------------------------------------------------ subrayar texto

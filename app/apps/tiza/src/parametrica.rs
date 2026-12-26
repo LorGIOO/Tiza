@@ -17,15 +17,11 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
-pub(crate) const PLANTILLAS: [(&str, &str, &str); 6] = [
-    ("Columna", "Column", include_str!("../plantillas/columna.svg")),
-    ("Columna circular", "Round column", include_str!("../plantillas/circular.svg")),
-    ("Viga", "Beam", include_str!("../plantillas/viga.svg")),
-    ("Sección en T", "T section", include_str!("../plantillas/te.svg")),
-    ("Perfil en I", "I profile", include_str!("../plantillas/perfil.svg")),
-    ("Zapata", "Footing", include_str!("../plantillas/zapata.svg")),
-];
-pub(crate) const VACIA: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n  <param name=\"b\" value=\"200 mm\"/>\n  <param name=\"h\" value=\"100 mm\"/>\n  <rect width=\"{b}\" height=\"{h}\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/>\n</svg>\n";
+/// Lo que hay al empezar uno: nada.
+pub(crate) const VACIA: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n</svg>\n";
+/// Dibujos para las pruebas. No salen en la app.
+#[cfg(test)]
+pub(crate) const PRUEBAS: [&str; 6] = [include_str!("../pruebas/columna.svg"), include_str!("../pruebas/circular.svg"), include_str!("../pruebas/viga.svg"), include_str!("../pruebas/te.svg"), include_str!("../pruebas/perfil.svg"), include_str!("../pruebas/zapata.svg")];
 pub(crate) const UNIDADES: [(&str, f64); 4] = [("mm", 0.001), ("cm", 0.01), ("m", 1.0), ("in", 0.0254)];
 /// Tope de lo que se dibuja, ya repetido.
 const TOPE: usize = 20_000;
@@ -103,8 +99,8 @@ impl Viva {
         let fuente = Fuente::from(fuente.trim_start_matches('\u{feff}'));
         let d = lee(&fuente);
         let encaja = d.html || d.raiz.atributo("viewBox").is_none();
-        // Un dibujo de fuera suele ir en negro sobre blanco; el que usa el color del texto se adapta.
-        let papel = (!fuente.contains("currentColor")).then_some([255, 255, 255]);
+        // Un dibujo de fuera suele ir en negro sobre blanco; el que usa el color del texto se adapta, y uno en blanco no lleva papel.
+        let papel = (!fuente.contains("currentColor") && d.raiz.elementos().next().is_some()).then_some([255, 255, 255]);
         // Sin medidas que cambiar es una imagen más: no hace falta la caja.
         let solo = d.puertos.is_empty();
         Viva { fuente, encaja, papel, solo, ..Viva::default() }
@@ -1516,8 +1512,8 @@ mod pruebas {
         assert!(con("<html><script>dibuja()</script><canvas></canvas></html>", &[]).error.is_some());
     }
     #[test]
-    fn las_plantillas_se_dibujan() {
-        for (n, _, s) in PLANTILLAS.into_iter().chain([("vacía", "", VACIA)]) {
+    fn los_de_prueba_se_dibujan() {
+        for (n, s) in PRUEBAS.into_iter().enumerate() {
             let d = lee(&s.into());
             let mut h = Hoja::new();
             for m in &d.medidas {
@@ -1529,9 +1525,17 @@ mod pruebas {
             let r = mide(&Viva::de(s), &h);
             assert_eq!(r.error, None, "{n}");
             let c = Cuadro::nuevo(&r, Color32::WHITE);
-            assert!(c.error.is_none() && c.partes.len() > usize::from(n != "vacía") * 4, "{n} {:?}", c.error);
+            assert!(c.error.is_none() && c.partes.len() > 4, "{n} {:?}", c.error);
             assert!(c.imagen(300).unwrap().pixels.iter().any(|p| p.a() > 0));
         }
+    }
+    #[test]
+    fn uno_nuevo_esta_vacio() {
+        let v = Viva::de(VACIA);
+        assert!(v.puertos().is_empty() && v.papel.is_none());
+        let r = mide(&v, &Hoja::new());
+        let c = Cuadro::nuevo(&r, Color32::WHITE);
+        assert!(r.error.is_none() && c.error.is_none() && c.partes.is_empty(), "{:?}", c.error);
     }
     #[test]
     fn se_estira_a_las_medidas_totales() {

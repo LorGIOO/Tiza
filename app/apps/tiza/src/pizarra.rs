@@ -197,9 +197,8 @@ pub(crate) struct Pizarra {
     pub cajas: HashMap<u64, nodos::Dibujo>,
     pub citas: crate::fichas::Citas,
     pub texturas: HashMap<u64, egui::TextureHandle>,
-    /// Imágenes paramétricas compuestas, y las muestras de su menú.
+    /// Imágenes paramétricas compuestas.
     pub cuadros: HashMap<u64, crate::taller::Visto>,
-    pub muestras: HashMap<(usize, bool), (f32, egui::TextureHandle)>,
     pub taller: Option<crate::taller::Taller>,
     /// Ventana para sacar el código de una imagen, y quien lo lee.
     pub foto: Option<crate::foto::Foto>,
@@ -274,7 +273,6 @@ impl Default for Pizarra {
             citas: crate::fichas::Citas::default(),
             texturas: HashMap::new(),
             cuadros: HashMap::new(),
-            muestras: HashMap::new(),
             taller: None,
             foto: None,
             lector: Default::default(),
@@ -1090,8 +1088,8 @@ impl Pizarra {
                 }
             }
             "parametrica" => {
-                let i = n("n", 0.0) as usize;
-                let id = self.nueva_parametrica(crate::parametrica::Viva::de(crate::parametrica::PLANTILLAS[i % 6].2), Some(en));
+                let de = p.get("ruta").and_then(|_| std::fs::read_to_string(s("ruta")).ok()).unwrap_or_else(|| crate::parametrica::VACIA.into());
+                let id = self.nueva_parametrica(crate::parametrica::Viva::de(de.as_str()), Some(en));
                 if p.get("cajas").is_some() {
                     self.calcula();
                     let v: Vec<String> = self.calc.nodos.get(&id).map(|r| r.puertos.iter().map(|p| p.0.clone()).collect()).unwrap_or_default();

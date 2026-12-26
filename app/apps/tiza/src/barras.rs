@@ -1226,11 +1226,45 @@ impl Pizarra {
             return;
         }
         if n.clase == Clase::Deslizador {
-            for (s, x, p) in [(l("Mínimo", "Minimum"), &mut m.min, 0.1), (l("Máximo", "Maximum"), &mut m.max, 0.1), (l("Paso", "Step"), &mut m.paso, 0.01), (l("Valor", "Value"), &mut m.valor, 0.1)] {
-                kit::fila(ui, s, |ui| ui.add(egui::DragValue::new(x).speed(p).max_decimals(5)));
+            kit::opciones(ui, &mut m.entero, &[(false, l("Con decimales", "Decimals")), (true, l("Sólo enteros", "Integers only"))]);
+            let ancho = (n.max - n.min).abs().max(1e-9);
+            let dec = if m.entero { 0 } else { 9 };
+            for (s, x, p) in [(l("Valor", "Value"), &mut m.valor, ancho / 200.0), (l("Mínimo", "Minimum"), &mut m.min, ancho / 100.0), (l("Máximo", "Maximum"), &mut m.max, ancho / 100.0), (l("Paso", "Step"), &mut m.paso, ancho / 1000.0)] {
+                // Hasta terminar de escribir no se cambia: «25» pasa antes por «2».
+                let e = kit::fila(ui, s, |ui| ui.add_sized(vec2(112.0, 26.0), egui::DragValue::new(x).speed(if dec == 0 { p.max(0.05) } else { p }).max_decimals(dec).update_while_editing(false)));
+                if s == l("Paso", "Step") {
+                    e.on_hover_text(l("De cuánto en cuánto cambia. Con 0 se mueve sin saltos.", "How much it changes each time. With 0 it moves smoothly."));
+                }
+            }
+            if m.entero && !n.entero {
+                (m.min, m.max, m.paso) = (m.min.round(), m.max.round(), m.paso.round().max(1.0));
             }
             m.sana();
-            kit::fila(ui, l("Unidad", "Unit"), |ui| kit::campo(ui, ("unidad fija", id), &mut m.unidad, "", false, 112.0));
+            if (m.min, m.max, m.paso, m.valor, m.entero) != (n.min, n.max, n.paso, n.valor, n.entero) {
+                m.desliza(m.valor);
+            }
+            kit::fila(ui, l("Unidad", "Unit"), |ui| kit::campo(ui, ("unidad fija", id), &mut m.unidad, l("Ninguna", "None"), false, 112.0));
+            kit::rotulo(ui, l("Carril", "Track"));
+            kit::opciones(ui, &mut m.log, &[(false, l("Lineal", "Linear")), (true, l("Logarítmico", "Logarithmic"))]);
+            if m.log && !m.decadas() {
+                ui.label(egui::RichText::new(l("Para ser logarítmico, el mínimo y el máximo tienen que ser mayores que cero.", "To be logarithmic, the minimum and maximum must be greater than zero.")).font(theme::regular(12.0)).color(t.text_dim));
+            }
+            kit::fila(ui, l("Largo", "Length"), |ui| ui.add_sized(vec2(64.0, 26.0), egui::DragValue::new(&mut m.largo).speed(1.0).range(60.0..=1000.0).max_decimals(0)));
+            kit::fila(ui, l("Enseñar mínimo y máximo", "Show minimum and maximum"), |ui| kit::interruptor(ui, &mut m.extremos, "extremos"));
+            kit::rotulo(ui, l("Valor escrito", "Written value"));
+            let mut f = self.forma_de(n.forma);
+            if formato(ui, &mut f) {
+                m.forma = Some(f);
+            }
+            if n.forma.is_some() && kit::texto(ui, l("Usar el formato general", "Use the default format"), false, ui.available_width()).clicked() {
+                m.forma = None;
+            }
+            kit::rotulo(ui, l("Caja", "Box"));
+        }
+        if n.clase == Clase::Comprueba {
+            for (k, s, e) in [(0, l("Si cumple", "If it passes"), l("Cumple", "Passes")), (1, l("Si no", "If not"), l("No cumple", "Fails"))] {
+                kit::fila(ui, s, |ui| kit::campo(ui, ("dice", id, k), &mut m.dice[k], e, false, 126.0));
+            }
         }
         if n.clase == Clase::Selector {
             let mut quita = None;
@@ -1239,7 +1273,7 @@ impl Pizarra {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     kit::campo(ui, ("opcion", id, k), &mut o[0], l("Nombre", "Name"), false, 94.0);
                     kit::campo(ui, ("valor", id, k), &mut o[1], l("Valor", "Value"), true, 96.0);
-                    if kit::boton(ui, "cerrar", "", false, 20.0).clicked() {
+                    if kit::boton(ui, "cerrar", l("Quitar esta opción", "Remove this option"), false, 20.0).clicked() {
                         quita = Some(k);
                     }
                 });
@@ -1261,13 +1295,14 @@ impl Pizarra {
                 self.pide_datos(ui.ctx(), id);
             }
         }
+        kit::fila(ui, l("Título", "Title"), |ui| kit::campo(ui, ("titulo", id), &mut m.titulo, n.clase.nombre(), false, 126.0));
         kit::fila(ui, l("Color de la caja", "Box colour"), |ui| {
             if let Some(c) = kit::color(ui, l("Color de la caja", "Box colour"), n.color, true, false) {
                 m.color = c;
             }
         });
-        let numero = n.clase.da() && n.clase != Clase::Deslizador && n.clase != Clase::Selector || n.clase == Clase::Resultado;
-        if numero {
+        let numero = n.clase.da() && n.clase != Clase::Deslizador || n.clase == Clase::Resultado;
+        if numero && n.clase != Clase::Selector {
             kit::fila(ui, l("Pasos intermedios", "Intermediate steps"), |ui| kit::interruptor(ui, &mut m.pasos, "pasos"));
         }
         if m != n {

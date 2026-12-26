@@ -48,7 +48,7 @@ F1 enseña los atajos de teclado, que se pueden cambiar. Las pizarras se guardan
 
 ![La sección de una columna conectada a siete deslizadores](docs/parametrica.png)
 
-En la barra, elige una de las seis plantillas (columna, columna circular, viga, sección en T, perfil en I y zapata), empieza una nueva o abre un SVG o un HTML tuyo. También puedes arrastrar el archivo o pegar su código.
+En la barra, empieza una en blanco o abre un SVG o un HTML tuyo. La de la imagen es sólo una muestra de lo que se puede hacer: la app no trae dibujos hechos. También puedes arrastrar el archivo o pegar su código.
 
 Cada medida es una entrada: conéctale una caja, define una variable con el mismo nombre en la pizarra o deja el valor que trae el dibujo. El panel pone de una vez una caja por cada medida. Con doble clic se abre el editor: pulsas una parte y, donde había un número, escribes `b` o `h/2 - 5`.
 

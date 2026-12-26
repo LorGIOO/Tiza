@@ -2,8 +2,8 @@
 use crate::kit;
 use crate::mates::l;
 use crate::modelo::{AUTO, Cosa, a2, rgb, sobre};
-use crate::nodos::{Clase, Nodo, Res};
-use crate::parametrica::{self as par, Cuadro, Doc, El, Fuente, Hecho, Hijo, PLANTILLAS, UNIDADES, VACIA, Viva, cifra, sin_llaves};
+use crate::nodos::{Clase, Nodo};
+use crate::parametrica::{self as par, Cuadro, Doc, El, Fuente, Hecho, Hijo, UNIDADES, VACIA, Viva, cifra, sin_llaves};
 use crate::pizarra::Pizarra;
 use crate::sistema::{self, Para};
 use crate::theme::{self, Tokens};
@@ -171,6 +171,16 @@ impl Pizarra {
         }
         x
     }
+    /// Lo que se ve mientras el dibujo no tiene nada.
+    pub fn pinta_vacia(&self, p: &Painter, q: Rect, id: u64, fondo: Color32, s: &str) {
+        if self.cuadros.get(&id).is_none_or(|x| x.cuadro.error.is_some() || !x.cuadro.partes.is_empty()) {
+            return;
+        }
+        let tinta = sobre(AUTO, fondo).gamma_multiply(0.55);
+        p.extend(egui::Shape::dashed_line(&[q.left_top(), q.right_top(), q.right_bottom(), q.left_bottom(), q.left_top()], Stroke::new(1.0, tinta), 5.0, 4.0));
+        let g = p.layout(s.into(), theme::regular((q.width() * 0.05).clamp(5.0, 14.0)), tinta, q.width() * 0.8);
+        p.galley(q.center() - g.size() / 2.0, g, tinta);
+    }
     /// Pinta el dibujo de una caja en `q`. Devuelve el sitio que ocupa.
     pub fn pinta_viva(&mut self, p: &Painter, q: Rect, id: u64, n: &Nodo, res: Option<&Arc<Hecho>>, fondo: Color32, exporta: bool) -> Option<Rect> {
         let (viva, h) = (n.viva.as_ref()?, res?);
@@ -178,6 +188,9 @@ impl Pizarra {
         let x = self.compuesto(id, h, sobre(AUTO, base), p.ctx().input(|i| i.time));
         let c = x.cuadro.clone();
         c.arbol.as_ref()?;
+        if c.partes.is_empty() && c.error.is_none() {
+            return None;
+        }
         let r = c.sitio(q);
         if viva.papel.is_some() {
             p.rect_filled(r, 0.0, base);
@@ -351,6 +364,7 @@ impl Pizarra {
                     let entero = u.is_empty() && x.fract() == 0.0;
                     let tope = if entero { (x * 3.0).max(10.0) } else { par::redondo(x * 3.0) };
                     (b.min, b.max) = if x < 0.0 { (tope, 0.0) } else if entero { (1.0f64.min(x), tope) } else { (0.0, tope.max(1e-6)) };
+                    b.entero = entero;
                     b.paso = if entero { 1.0 } else { par::redondo(tope.abs() / 100.0) };
                     (b.valor, b.unidad) = (x, u);
                 }
@@ -380,47 +394,11 @@ impl Pizarra {
         let en = self.sitio_archivo();
         sistema::pide(ctx, &self.cola, Para::Importar(en), &[(l("SVG o HTML", "SVG or HTML"), &["svg", "html", "htm"])], false);
     }
-    /// Dibujos de partida, con su aspecto. `Some` con el código del elegido.
-    pub fn muestrario(&mut self, ui: &mut Ui) -> Option<&'static str> {
-        let t = Tokens::get(ui.ctx());
-        let mut o = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
-            let w = ((ui.available_width() - 12.0) / 3.0).floor();
-            for (k, (es, en, s)) in PLANTILLAS.into_iter().enumerate() {
-                let (r, resp) = ui.allocate_exact_size(vec2(w, 104.0), Sense::click());
-                ui.painter().rect(r, 8.0, if resp.hovered() { t.hover } else { t.menu }, Stroke::new(1.0, t.border), StrokeKind::Inside);
-                let x = self.muestras.entry((k, t.dark)).or_insert_with(|| {
-                    let mut n = Nodo::nuevo(Clase::Dibujo, String::new());
-                    n.viva = Some(Viva::de(s));
-                    let r: Res = crate::nodos::calcula(&mut nucleo::Hoja::new(), 0, &n);
-                    let c = Cuadro::nuevo(&r.hecho.unwrap_or_default(), t.text);
-                    let img = c.imagen((176.0 * c.aspecto.min(1.0)) as u32 * 2).unwrap_or_else(|| egui::ColorImage::filled([1, 1], Color32::TRANSPARENT));
-                    (c.aspecto, ui.ctx().load_texture(format!("muestra{k}"), img, egui::TextureOptions::LINEAR))
-                });
-                let q = Rect::from_min_max(r.min + vec2(8.0, 8.0), r.max - vec2(8.0, 24.0));
-                let a = q.width().min(q.height() * x.0);
-                ui.painter().image(x.1.id(), Rect::from_center_size(q.center(), vec2(a, a / x.0)), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-                let s2 = l(es, en);
-                ui.painter().text(pos2(r.center().x, r.max.y - 13.0), Align2::CENTER_CENTER, s2, theme::regular(11.0), t.text);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, s2));
-                if resp.clicked() {
-                    o = Some(s);
-                }
-            }
-        });
-        o
-    }
     pub fn menu_parametrica(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 5.0;
         let t = Tokens::get(ui.ctx());
         ui.label(egui::RichText::new(l("Imagen paramétrica", "Parametric image")).font(theme::medium(13.0)).color(t.text));
         ui.label(egui::RichText::new(l("Un dibujo que toma sus medidas de las cajas y las fórmulas.", "A drawing that takes its measures from boxes and formulas.")).font(theme::regular(11.5)).color(t.text_dim));
-        ui.add_space(2.0);
-        if let Some(s) = self.muestrario(ui) {
-            self.nueva_parametrica(Viva::de(s), None);
-            ui.close();
-        }
         ui.add_space(2.0);
         if crate::marcos::ficha(ui, "abrir", l("Abrir un SVG o un HTML…", "Open an SVG or HTML…"), l("También vale arrastrarlo o pegar su código", "You can also drop it or paste its code"), false).clicked() {
             self.elige_dibujo(&ui.ctx().clone());
@@ -555,7 +533,7 @@ impl Pizarra {
             let doc = par::lee(&v.fuente);
             let cierra = doc.raiz.cierra;
             if !doc.html && cierra > 0 {
-                let m = self.cuadros.get(&e.id).map_or(Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0)), |x| x.cuadro.marco);
+                let m = self.cuadros.get(&e.id).filter(|x| !x.cuadro.partes.is_empty()).map_or(Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0)), |x| x.cuadro.marco);
                 let u = |x: f32| format!("{:.0}", x);
                 let (c, z) = (m.center(), m.width().max(m.height()));
                 let g = u((z / 160.0).max(1.0));
@@ -687,6 +665,7 @@ impl Pizarra {
         let Some((q, c)) = sitio.zip(self.cuadros.get(&e.id).map(|x| x.cuadro.clone())) else {
             let s = self.calc.nodos.get(&e.id).and_then(|r| r.error.clone()).unwrap_or_default();
             p.text(r.center(), Align2::CENTER_CENTER, s, theme::regular(13.0), t.text_dim);
+            self.pinta_vacia(&p, r, e.id, fondo, l("Añade una forma con los botones de arriba o escribe el código", "Add a shape with the buttons above or write the code"));
             return;
         };
         let resp = ui.interact(r.expand(30.0), Id::unique("taller vista"), Sense::click());
@@ -774,7 +753,7 @@ mod pruebas {
     #[test]
     fn las_cajas_conectadas_mandan_en_el_dibujo() {
         let mut z = Pizarra::default();
-        let id = z.nueva_parametrica(Viva::de(PLANTILLAS[0].2), Some(pos2(500.0, 0.0)));
+        let id = z.nueva_parametrica(Viva::de(par::PRUEBAS[0]), Some(pos2(500.0, 0.0)));
         z.calcula();
         let r = &z.calc.nodos[&id];
         assert!(r.error.is_none() && r.puertos.iter().all(|p| p.1 == 3), "{:?}", r.puertos);
