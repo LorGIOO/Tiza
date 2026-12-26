@@ -1175,7 +1175,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "datos"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "calamine",
 ]
@@ -3157,7 +3157,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "lector"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "image",
  "rten",
@@ -3166,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "lector-web"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "image",
  "js-sys",
@@ -5408,7 +5408,7 @@ dependencies = [
 
 [[package]]
 name = "sesion"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -5714,7 +5714,7 @@ dependencies = [
 
 [[package]]
 name = "strix-calc"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "formula-motor",
  "gridcraft-core",
@@ -5724,7 +5724,7 @@ dependencies = [
 
 [[package]]
 name = "strix-plot"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "datos",
  "nucleo",
@@ -5993,7 +5993,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tiza"
-version = "1.3.1"
+version = "1.4.0"
 dependencies = [
  "base64 0.23.1",
  "datos",

@@ -412,7 +412,7 @@ pub(crate) struct Dibujo {
 /// Un extremo del carril, corto.
 fn extremo(x: f64) -> String {
     let s = if x != 0.0 && (x.abs() < 1e-4 || x.abs() >= 1e9) { return format!("{x:e}").replace('e', "\\cdot 10^{") + "}" } else { format!("{x:.6}") };
-    strix_plot::fig::separa(s.trim_end_matches('0').trim_end_matches('.'))
+    strix_plot::fig::separa(s.trim_end_matches('0').trim_end_matches('.')).replace(',', "{,}")
 }
 const CAB: f32 = 25.0;
 pub(crate) fn compone(ctx: &egui::Context, n: &Nodo, r: Option<&Res>, t: &Tokens, antes: Vec2) -> Dibujo {

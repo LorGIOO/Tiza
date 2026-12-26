@@ -22,7 +22,7 @@ Escribes una fórmula donde quieras, pulsas Intro y Tiza la compone. Si acaba en
 - **Descripción, número y etiqueta** en cada fórmula, para citarla desde cualquier texto.
 - **Código de una imagen**: pegas la foto o la captura de una fórmula y sale su LaTeX, para copiarlo o seguir con ella en la pizarra.
 - **Bloques de programa** con `if`, `elif`, `else`, `for` y `while`, como en Python.
-- **Cajas de cálculo** unidas con cables, y **hojas de cálculo** dentro de la pizarra.
+- **Cajas de cálculo** unidas con cables, con deslizadores de rango, paso y decimales a tu medida, y **hojas de cálculo** dentro de la pizarra.
 - **Imágenes paramétricas**: un SVG o un HTML que toma sus medidas de las cajas y las fórmulas.
 - **41 tipos de gráfico** en dos y tres dimensiones, con una ventana grande para moverlos, medir y rotular. Leen datos de Excel, CSV, texto y bases de datos SQLite.
 - **Dibujo a mano** con pluma, tiza y marcador, que también subraya el texto de un PDF, y con regla, escuadra, cartabón, transportador y compás. En la tableta, dibuja el lápiz y el dedo mueve la vista.
